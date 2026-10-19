@@ -294,6 +294,17 @@ CONMUTACIÓN A EMPRESA (09/sep/2026): `.env.local` apuntando a `jeucdqguqovlfzma
 El proyecto viejo (`ysuaeknqyujpphpkrwpb`) queda como PRUEBAS. Respaldo del `.env.local`
 original en `C:\Users\valen\AppData\Local\Temp\opencode\env_local_respaldo_2026-09-09.txt`
 (no subir secretos a git).
+PROPIETARIO DE LA CUENTA SUPABASE (19/oct/2026): la BD de la empresa (proyecto
+**`Persys_2.0`**, ref `jeucdqguqovlfzmafovg`) pertenece a la cuenta/org de Supabase
+cuyo **email es `proyectosperi@gmail.com`** (org "proyectosperi's Org"). El proyecto de
+pruebas viejo `ysuaeknqyujpphpkrwpb` (**`Base_de_datos_peri_Collection`**) estaba en otra
+cuenta (org "Pruebas_Previas_a_otra_cuenta") y **ya no existe** (DNS NXDOMAIN).
+CONGELAMIENTO Y ÚLTIMO REGISTRO (19/oct/2026): el proyecto gratis se **congeló** por
+inactividad (Supabase pausa tras ~7 días sin uso de la API); el host dejaba de resolver
+(NXDOMAIN). Al reactivarlo, los datos están **intactos**. Último registro insertado:
+**01/oct/2026 ~20:46 UTC** (`historial_pedidos`/`pagos`; `historial_productos` 20:33 UTC).
+Conclusión: la empresa dejó de usar la app alrededor del 1–2/oct/2026 y por eso se pausó.
+Para evitar el congelamiento hay que entrar al dashboard periódicamente o usar plan pago.
 API PÚBLICA DE CATÁLOGO (09/sep/2026): `GET /api/public/catalogo` (sin auth de sesión,
 **pública, sin clave**, rate limit en memoria 60 req/min/IP). Devuelve productos activos
 con `stock_almacen`/`stock_ventas` por talla; filtro opcional `?imei=`. Docs para los
