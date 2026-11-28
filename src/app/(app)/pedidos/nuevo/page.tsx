@@ -5,7 +5,13 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Modal, ErrorBanner } from "@/components/ui";
 
-type Producto = { id: string; imei: string; nombre: string };
+type Producto = {
+  id: string;
+  imei: string;
+  nombre: string;
+  tipo_talla?: string;
+  es_dropship?: boolean;
+};
 type Talla = { id: string; nombre: string; cantidad: number; cantidad_ventas: number };
 type Cliente = {
   id: string;
@@ -192,6 +198,14 @@ export default function NuevoPedidoPage() {
 
   const tallaSel = tallas.find((t) => t.id === selTalla);
 
+  // Los productos que manejan tallas (no dropship / no "sin_talla") exigen elegir
+  // una talla de stock con stock disponible antes de poder añadirlos.
+  const productoSeleccionado = productos.find((p) => p.id === selProducto);
+  const requiereTalla =
+    !!productoSeleccionado &&
+    !productoSeleccionado.es_dropship &&
+    productoSeleccionado.tipo_talla !== "sin_talla";
+
   // El campo "Talla" es la talla de STOCK (origen): la unidad física que se toma.
   // El entalle es opcional: la talla vendida (destino) se llena con la misma talla
   // si el checkbox no está marcado, y no está limitada por stock cuando lo está.
@@ -237,6 +251,12 @@ export default function NuevoPedidoPage() {
     const cant = Number(selCantidad);
     const precio = Number(selPrecio);
     if (!p || !cant || cant <= 0) return;
+
+    const requiere = !p.es_dropship && p.tipo_talla !== "sin_talla";
+    if (requiere && !selTalla) {
+      setError("Este producto maneja tallas: elige una talla con stock disponible.");
+      return;
+    }
 
     // "Talla" es la talla de stock (origen): es la que consume stock.
     // La talla vendida (destino) se llena sola con la misma si no hay entalle.
@@ -701,15 +721,32 @@ export default function NuevoPedidoPage() {
               )}
             </div>
             <Select label="Talla" value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); }} className="md:col-span-2">
-                <option value="">Sin talla</option>
-                {tallasConStock.length > 0 ? (
-                  tallasConStock.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nombre} ({t.cantidad_ventas} disp.)
-                    </option>
-                  ))
+                {requiereTalla ? (
+                  <>
+                    <option value="" disabled>Elige talla</option>
+                    {tallasConStock.length > 0 ? (
+                      tallasConStock.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre} ({t.cantidad_ventas} disp.)
+                        </option>
+                      ))
+                    ) : (
+                      <option value="" disabled>Sin stock</option>
+                    )}
+                  </>
                 ) : (
-                  <option value="" disabled>Sin stock</option>
+                  <>
+                    <option value="">Sin talla</option>
+                    {tallasConStock.length > 0 ? (
+                      tallasConStock.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre} ({t.cantidad_ventas} disp.)
+                        </option>
+                      ))
+                    ) : (
+                      <option value="" disabled>Sin stock</option>
+                    )}
+                  </>
                 )}
             </Select>
             <div className="md:col-span-2">
@@ -771,7 +808,7 @@ export default function NuevoPedidoPage() {
             </div>
             <Button
               onClick={agregarLinea}
-              disabled={!selProducto}
+              disabled={!selProducto || (requiereTalla && !selTalla)}
               className="flex w-full shrink-0 flex-col rounded-xl"
               style={btnTam ? { width: btnTam, height: btnTam } : undefined}
             >
