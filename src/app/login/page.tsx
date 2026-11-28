@@ -39,9 +39,11 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
       <div className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-lg">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 text-2xl font-bold text-white">
-            P
-          </div>
+          <img
+            src="/logo-peri.png"
+            alt="Peri"
+            className="mx-auto mb-3 h-28 w-28 object-contain"
+          />
           <h1 className="text-xl font-bold text-slate-800">Persys</h1>
           <p className="text-sm text-slate-400">Ventas, Inventario y Distribución</p>
         </div>
