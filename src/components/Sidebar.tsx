@@ -23,6 +23,12 @@ const ICONOS: Record<string, React.ReactNode> = {
       <path d="M9 7V5a3 3 0 0 1 6 0v2" />
     </>
   ),
+  escanear: (
+    <>
+      <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+      <path d="M4 12h16" />
+    </>
+  ),
   unicos: (
     <>
       <path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z" />
@@ -84,6 +90,7 @@ export default function Sidebar({ user }: { user: SessionUser }) {
   const links: LinkItem[] = [
     { href: "/", label: "Inicio", icon: "inicio", show: !esVendedora && !esSoloAlmacen },
     { href: "/pedidos", label: "Pedidos", icon: "pedidos", show: !esSoloAlmacen },
+    { href: "/escanear", label: "Escanear", icon: "escanear", show: esAlmacen },
     { href: "/productos", label: "Productos", icon: "productos" },
     { href: "/productos-unicos", label: "Productos Únicos", icon: "unicos", show: !esVendedora },
     { href: "/clientes", label: "Clientes", icon: "clientes", show: !esSoloAlmacen },
