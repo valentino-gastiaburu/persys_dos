@@ -1023,3 +1023,24 @@ foto de producto se guarda como archivo `producto-{IMEI}.{ext}` en esa carpeta. 
 - `NOTAS_PROYECTO.md` — esta sección
 
 
+
+## Limpieza de stock en producción (24/dic/2026)
+Se borraron las 722 `productos_unicos` de producción (`jeucdqguqovlfzmafovg`) para recargar el stock
+con una lista nueva (el `codigo_qr` es `unique`, por eso DELETE y no `eliminado`). Se conservaron
+2 unidades (QR `edf2a8b0`, `b0b0b7eb`) porque 2 pedidos (ADZQZM5A, KPTJ1VZ3) las reservaban: se
+completó su flujo (VPU `enviado`, unidad `entregado`, viaje `terminado`, pedido `entregado`).
+`movimientos_stock` (kardex) se conservó y NO cuadra con el stock real. Respaldo previo:
+`Desktop/projects/backups_persys/respaldo_productos_unicos_2026-12-24.json`.
+Quedan 14 pedidos `confirmado` con detalles sin `talla_stock` (vendidos con "Sin talla"): no reservan stock.
+
+## Pantalla "Escanear" para almacén (24/dic/2026)
+`/escanear` (roles almacen/controller/admin, link en el menú). Escanea un QR y muestra el estado de la
+unidad: disponible / reservada (pedido y viaje) / enviada / entregada / devuelta / eliminada / no existe.
+- No existe → crear la unidad con ESE QR (`POST /api/escanear/crear`: producto + talla; kardex + historial).
+- Disponible → lista de pedidos que aún necesitan ese producto+talla y botón Asignar (reusa
+  `POST /api/viajes/[id]/alistar`). Consulta de estado: `GET /api/escanear/[codigo]` (solo lectura).
+- Reservada/enviada: solo información (retirar / marcar enviado queda para una segunda etapa).
+Componente: `src/components/EscanerAlmacen.tsx`. Sin probar aún con cámara real.
+Pendiente: cargar el inventario de la hoja "PERI COLECTION". Dudas abiertas: QR `edf2a8b0` ya existe
+(unidad entregada), `035bfbf - XS`, QR de 7/9 caracteres, `0148OS` S=2 con 1 QR. El cuaderno físico
+difiere de la hoja en talla S (faltan 0706VLT, 0706CAO, 0108CAS; RCN 0705 vs 0706; 3 prendas sin código).
