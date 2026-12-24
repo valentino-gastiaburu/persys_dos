@@ -80,6 +80,9 @@ const ICONOS: Record<string, React.ReactNode> = {
 
 type LinkItem = { href: string; label: string; icon: string; show?: boolean };
 
+// Orden del menú para el rol almacén.
+const ORDEN_ALMACEN = ["/escanear", "/almacen", "/productos", "/productos-unicos", "/cargos"];
+
 export default function Sidebar({ user }: { user: SessionUser }) {
   const pathname = usePathname();
   const logout = useLogout();
@@ -90,16 +93,21 @@ export default function Sidebar({ user }: { user: SessionUser }) {
   const links: LinkItem[] = [
     { href: "/", label: "Inicio", icon: "inicio", show: !esVendedora && !esSoloAlmacen },
     { href: "/pedidos", label: "Pedidos", icon: "pedidos", show: !esSoloAlmacen },
-    { href: "/escanear", label: "Escanear", icon: "escanear", show: esAlmacen },
     { href: "/productos", label: "Productos", icon: "productos" },
     { href: "/productos-unicos", label: "Productos Únicos", icon: "unicos", show: !esVendedora },
     { href: "/clientes", label: "Clientes", icon: "clientes", show: !esSoloAlmacen },
     { href: "/pagos", label: "Pagos", icon: "pagos", show: !esSoloAlmacen },
     { href: "/cargos", label: "Cargos", icon: "cargos" },
+    { href: "/escanear", label: "Escanear", icon: "escanear", show: esAlmacen },
     { href: "/almacen", label: "Almacén / Viajes", icon: "almacen", show: esAlmacen },
     { href: "/bitacora", label: "Bitácora", icon: "bitacora", show: user.rol === "controller" || user.rol === "admin" },
     { href: "/admin", label: "Admin", icon: "admin", show: user.rol === "admin" },
   ];
+
+  // Almacén ve el menú en un orden fijo; el resto conserva el orden de arriba.
+  const linksMenu = esSoloAlmacen
+    ? [...links].sort((a, b) => ORDEN_ALMACEN.indexOf(a.href) - ORDEN_ALMACEN.indexOf(b.href))
+    : links;
 
   return (
     <>
@@ -115,7 +123,7 @@ export default function Sidebar({ user }: { user: SessionUser }) {
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
-          {links
+          {linksMenu
             .filter((l) => l.show !== false)
             .map((l) => (
               <LinkItemLink key={l.href} link={l} active={esActivo(pathname, l.href)} />
@@ -141,7 +149,7 @@ export default function Sidebar({ user }: { user: SessionUser }) {
         </div>
       </aside>
 
-      <MenuMovil user={user} links={links} pathname={pathname} logout={logout} />
+      <MenuMovil user={user} links={linksMenu} pathname={pathname} logout={logout} />
     </>
   );
 }

@@ -22,7 +22,9 @@ export default function LoginPage() {
         body: JSON.stringify({ dni, password }),
       });
       if (res.ok) {
-        router.push("/");
+        const body = await res.json().catch(() => null);
+        // Almacén entra directo a Escanear; el resto al inicio.
+        router.push(body?.user?.rol === "almacen" ? "/escanear" : "/");
         router.refresh();
       } else {
         const body = await res.json();

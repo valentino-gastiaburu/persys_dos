@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Badge, Spinner, ErrorBanner } from "@/components/ui";
@@ -15,7 +15,10 @@ export default function CargosPage() {
   const [hasta, setHasta] = useState("");
   const [q, setQ] = useState("");
   const [tipo, setTipo] = useState("");
-  const [hoyPendiente, setHoyPendiente] = useState(aplicarHoy);
+  // Siempre se resuelve la fecha de hoy (servidor, hora de Lima) antes de cargar:
+  // se usa para preseleccionar solo los cargos con entrega hoy.
+  const [hoyPendiente, setHoyPendiente] = useState(true);
+  const hoyRef = useRef<string | null>(null);
   const [cargos, setCargos] = useState<CargoPedido[]>([]);
   const [config, setConfig] = useState<CargoConfig>({});
   const [loading, setLoading] = useState(true);
@@ -41,28 +44,36 @@ export default function CargosPage() {
     } else {
       setCargos(data?.cargos ?? []);
       setConfig(data?.config ?? {});
-      setSeleccionados(new Set((data?.cargos ?? []).map((c) => c.viaje_id)));
+      // Solo se preseleccionan los cargos con fecha de entrega HOY. Si no se pudo
+      // resolver la fecha de hoy, no se selecciona ninguno (nunca "todos").
+      const hoy = hoyRef.current;
+      setSeleccionados(
+        new Set(
+          (data?.cargos ?? [])
+            .filter((c) => hoy !== null && c.fecha_viaje?.slice(0, 10) === hoy)
+            .map((c) => c.viaje_id)
+        )
+      );
     }
     setLoading(false);
   }, []);
 
-  // Cuando llegamos con ?hoy=1 (botón "Cargos de hoy" en Pedidos), resolver la
-  // "fecha de hoy" en el servidor y usarla como rango desde=hasta=hoy ANTES de
-  // cargar los cargos. Así el módulo abre ya filtrado por hoy.
+  // Resuelve la "fecha de hoy" en el servidor ANTES de cargar los cargos. Cuando
+  // llegamos con ?hoy=1 (botón "Cargos de hoy" en Pedidos) además se usa como
+  // rango desde=hasta=hoy, para que el módulo abra ya filtrado por hoy.
   useEffect(() => {
-    if (!aplicarHoy) return;
     let activo = true;
     (async () => {
       const { data, error } = await api<{ hoy: string }>("/api/hoy");
-      if (activo && !error && data?.hoy) {
-        setDesde(data.hoy);
-        setHasta(data.hoy);
-      } else if (activo) {
-        // Si falla la fuente de hora, al menos salir del modo pendiente.
-        setDesde("");
-        setHasta("");
+      if (!activo) return;
+      const hoy = !error && data?.hoy ? data.hoy : null;
+      hoyRef.current = hoy;
+      if (aplicarHoy) {
+        // Si falla la fuente de hora, mostrar sin filtro de fechas.
+        setDesde(hoy ?? "");
+        setHasta(hoy ?? "");
       }
-      if (activo) setHoyPendiente(false);
+      setHoyPendiente(false);
     })();
     return () => {
       activo = false;

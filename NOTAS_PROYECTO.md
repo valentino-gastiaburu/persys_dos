@@ -1044,3 +1044,10 @@ Componente: `src/components/EscanerAlmacen.tsx`. Sin probar aún con cámara rea
 Pendiente: cargar el inventario de la hoja "PERI COLECTION". Dudas abiertas: QR `edf2a8b0` ya existe
 (unidad entregada), `035bfbf - XS`, QR de 7/9 caracteres, `0148OS` S=2 con 1 QR. El cuaderno físico
 difiere de la hoja en talla S (faltan 0706VLT, 0706CAO, 0108CAS; RCN 0705 vs 0706; 3 prendas sin código).
+
+### Carga de inventario desde la hoja "PERI COLECTION" (24/dic/2026)
+Se cargaron 205 unidades en producción (S 91, M 27, L 25, XL 62) con kardex (entrada, 55 producto/talla)
+e historial `ingreso`. Stock en almacén = 205 + 2 unidades entregadas. NO se cargaron (pendientes):
+`edf2a8b0` (ya existe, entregada), QR mal escritos `0e4abbf`, `72245f1` (0901TAR XL), `02006eaf5`
+(0123OS L), `b0ae0c8`, `856c0ca` (0707GMA L/XL), `0438NVG` talla XS (`035bfbf`), y `0705RCN` (f8f80e4f):
+ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y trae 1 QR.
