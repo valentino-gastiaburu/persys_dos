@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { api } from "@/lib/api";
-import { Button, Input, Select, ErrorBanner } from "@/components/ui";
+import { Button, Input, Select, ErrorBanner, Modal } from "@/components/ui";
 import ProductoCombobox from "@/components/ProductoCombobox";
 
 type Producto = {
@@ -18,8 +18,21 @@ type TandaResumen = {
   id: string;
   codigo: string;
   fecha_creacion: string;
+  creado_por?: string | null;
   unidades: number;
 };
+
+type FilaUnidad = {
+  id: string;
+  codigo_qr: string;
+  imei: string | null;
+  producto_nombre: string | null;
+  talla: string | null;
+  tanda_codigo: string | null;
+};
+
+// Hasta este número de unidades se lista cada QR; más que eso, solo el resumen.
+const MAX_DETALLE = 20;
 
 let itemKey = 0;
 const nuevoItem = (): Item => ({
@@ -38,25 +51,48 @@ export default function TandaForm() {
   const [error, setError] = useState<string | null>(null);
   const [resultado, setResultado] = useState<{ codigo: string; creados: number } | null>(null);
   const [tandas, setTandas] = useState<TandaResumen[]>([]);
+  const [filas, setFilas] = useState<FilaUnidad[]>([]);
+  const [tandaAbierta, setTandaAbierta] = useState<TandaResumen | null>(null);
 
   useEffect(() => {
     (async () => {
       const [p, t] = await Promise.all([
         api<{ productos: Producto[] }>("/api/productos"),
-        api<{ tandas: TandaResumen[] }>("/api/tandas"),
+        api<{ tandas: TandaResumen[]; filas: FilaUnidad[] }>("/api/tandas"),
       ]);
       // Dropship / sin talla no tienen stock físico ni QR: no se les crean unidades.
       setProductos(
         (p.data?.productos ?? []).filter((x) => !x.es_dropship && x.tipo_talla !== "sin_talla")
       );
       setTandas(t.data?.tandas ?? []);
+      setFilas(t.data?.filas ?? []);
     })();
   }, []);
 
   const recargarTandas = useCallback(async () => {
-    const { data } = await api<{ tandas: TandaResumen[] }>("/api/tandas");
-    if (data) setTandas(data.tandas ?? []);
+    const { data } = await api<{ tandas: TandaResumen[]; filas: FilaUnidad[] }>("/api/tandas");
+    if (data) {
+      setTandas(data.tandas ?? []);
+      setFilas(data.filas ?? []);
+    }
   }, []);
+
+  const unidadesAbierta = useMemo(
+    () => (tandaAbierta ? filas.filter((f) => f.tanda_codigo === tandaAbierta.codigo) : []),
+    [filas, tandaAbierta]
+  );
+
+  // Resumen por IMEI + talla con su cantidad.
+  const resumenAbierta = useMemo(() => {
+    const m = new Map<string, { imei: string; nombre: string; talla: string; cantidad: number }>();
+    for (const f of unidadesAbierta) {
+      const k = `${f.imei}|${f.talla}`;
+      const e = m.get(k) ?? { imei: f.imei ?? "—", nombre: f.producto_nombre ?? "", talla: f.talla ?? "—", cantidad: 0 };
+      e.cantidad += 1;
+      m.set(k, e);
+    }
+    return [...m.values()].sort((a, b) => a.imei.localeCompare(b.imei) || a.talla.localeCompare(b.talla));
+  }, [unidadesAbierta]);
 
   const nuevaTanda = () => {
     setItems([nuevoItem()]);
@@ -220,9 +256,11 @@ export default function TandaForm() {
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {tandas.map((t) => (
-              <div
+              <button
+                type="button"
                 key={t.id}
-                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm"
+                onClick={() => setTandaAbierta(t)}
+                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50/40"
               >
                 <div>
                   <p className="font-mono text-sm font-semibold text-blue-700">{t.codigo}</p>
@@ -232,16 +270,91 @@ export default function TandaForm() {
                       timeStyle: "short",
                     })}
                   </p>
+                  <p className="text-xs text-slate-500">Creada por {t.creado_por ?? "—"}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-lg font-bold text-slate-800">{t.unidades}</p>
                   <p className="text-xs text-slate-400">unidades</p>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         )}
       </div>
+
+      <Modal
+        open={!!tandaAbierta}
+        onClose={() => setTandaAbierta(null)}
+        title={tandaAbierta ? `Tanda ${tandaAbierta.codigo}` : ""}
+        wide
+        footer={
+          <Button variant="secondary" onClick={() => setTandaAbierta(null)}>
+            Cerrar
+          </Button>
+        }
+      >
+        {tandaAbierta && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">
+              {new Date(tandaAbierta.fecha_creacion).toLocaleString("es-PE", {
+                dateStyle: "short",
+                timeStyle: "short",
+              })}{" "}
+              · <strong>{unidadesAbierta.length}</strong> unidad(es) · Creada por{" "}
+              {tandaAbierta.creado_por ?? "—"}
+            </p>
+
+            {unidadesAbierta.length > MAX_DETALLE ? (
+              <>
+                <p className="text-xs text-slate-500">
+                  Son más de {MAX_DETALLE} unidades, así que se muestra solo el resumen por producto y talla.
+                </p>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                      <th className="py-1.5 pr-2">IMEI</th>
+                      <th className="py-1.5 pr-2">Producto</th>
+                      <th className="py-1.5 pr-2">Talla</th>
+                      <th className="py-1.5 text-right">Cantidad</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resumenAbierta.map((r) => (
+                      <tr key={`${r.imei}|${r.talla}`} className="border-b border-slate-100">
+                        <td className="py-1.5 pr-2 font-mono">{r.imei}</td>
+                        <td className="py-1.5 pr-2">{r.nombre}</td>
+                        <td className="py-1.5 pr-2">{r.talla}</td>
+                        <td className="py-1.5 text-right font-semibold">{r.cantidad}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                    <th className="py-1.5 pr-2">QR</th>
+                    <th className="py-1.5 pr-2">IMEI</th>
+                    <th className="py-1.5 pr-2">Producto</th>
+                    <th className="py-1.5">Talla</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {unidadesAbierta.map((u) => (
+                    <tr key={u.id} className="border-b border-slate-100">
+                      <td className="py-1.5 pr-2 font-mono font-semibold text-blue-700">{u.codigo_qr}</td>
+                      <td className="py-1.5 pr-2 font-mono">{u.imei ?? "—"}</td>
+                      <td className="py-1.5 pr-2">{u.producto_nombre ?? ""}</td>
+                      <td className="py-1.5">{u.talla ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

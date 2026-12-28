@@ -17,7 +17,7 @@ export async function GET() {
   const { data, error: dbError } = await supabase
     .from("productos_unicos")
     .select(
-      "id, codigo_qr, fecha_ingreso, tallas!productos_unicos_talla_id_fkey(nombre), productos(imei, nombre), tandas(id, codigo, fecha_creacion)"
+      "id, codigo_qr, fecha_ingreso, tallas!productos_unicos_talla_id_fkey(nombre), productos(imei, nombre), tandas(id, codigo, fecha_creacion, usuarios(nombre, apellido))"
     )
     .neq("estado", "eliminado");
 
@@ -43,13 +43,14 @@ export async function GET() {
   });
 
   // Resumen por tanda (solo unidades que existen, no eliminadas)
-  const tandasMap = new Map<string, { id: string; codigo: string; fecha_creacion: string; unidades: number }>();
+  const tandasMap = new Map<string, { id: string; codigo: string; fecha_creacion: string; creado_por: string | null; unidades: number }>();
   for (const u of (data ?? []) as any[]) {
-    const t = u.tandas as { id?: string; codigo?: string; fecha_creacion?: string } | null;
+    const t = u.tandas as { id?: string; codigo?: string; fecha_creacion?: string; usuarios?: { nombre?: string; apellido?: string | null } | null } | null;
     if (!t?.id) continue;
+    const creador = t.usuarios ? [t.usuarios.nombre, t.usuarios.apellido].filter(Boolean).join(" ") || null : null;
     const entry =
       tandasMap.get(t.id) ??
-      { id: t.id, codigo: t.codigo ?? "", fecha_creacion: t.fecha_creacion ?? "", unidades: 0 };
+      { id: t.id, codigo: t.codigo ?? "", fecha_creacion: t.fecha_creacion ?? "", creado_por: creador, unidades: 0 };
     entry.unidades += 1;
     tandasMap.set(t.id, entry);
   }
