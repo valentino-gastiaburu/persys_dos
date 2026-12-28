@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Badge, Modal, Spinner, ErrorBanner, Textarea } from "@/components/ui";
+import ProductoCombobox from "@/components/ProductoCombobox";
 
 const ESTADO_BADGE: Record<string, string> = {
   borrador: "slate",
@@ -1511,12 +1512,7 @@ function EditarViajeModal({
                 Agregar producto
               </h3>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                <Select label="Producto" value={productoId} onChange={(e) => setProductoId(e.target.value)} className="md:col-span-12">
-                  <option value="">Selecciona...</option>
-                  {productos.map((p) => (
-                    <option key={p.id} value={p.id}>{p.nombre} ({p.imei})</option>
-                  ))}
-                </Select>
+                <ProductoCombobox label="Producto" productos={productos} value={productoId} onChange={setProductoId} className="md:col-span-12" />
                 <Select label="Talla" value={tallaStock} onChange={(e) => { setTallaStock(e.target.value); setTallaVendida(e.target.value); }} className="md:col-span-3">
                   <option value="">Sin talla</option>
                   {tallas.filter((t) => dispLocal(productoId, t.id) > 0).length > 0 ? (
@@ -2474,12 +2470,7 @@ function NuevoViajeEntregaModal({
             Agregar producto
           </h3>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-            <Select label="Producto" value={productoId} onChange={(e) => setProductoId(e.target.value)} className="md:col-span-12">
-              <option value="">Selecciona...</option>
-              {productos.map((p) => (
-                <option key={p.id} value={p.id}>{p.nombre} ({p.imei})</option>
-              ))}
-            </Select>
+            <ProductoCombobox label="Producto" productos={productos} value={productoId} onChange={setProductoId} className="md:col-span-12" />
             <Select label="Talla" value={tallaStock} onChange={(e) => { setTallaStock(e.target.value); setTallaVendida(e.target.value); }} className="md:col-span-3">
               <option value="">Sin talla</option>
               {tallas.filter((t) => dispLocal(productoId, t.id) > 0).length > 0 ? (
@@ -3239,12 +3230,7 @@ function EditarProductosModal({
             Agregar producto
           </h3>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-            <Select label="Producto" value={productoId} onChange={(e) => setProductoId(e.target.value)} className="md:col-span-12">
-              <option value="">Selecciona...</option>
-              {productos.map((p) => (
-                <option key={p.id} value={p.id}>{p.nombre} ({p.imei})</option>
-              ))}
-            </Select>
+            <ProductoCombobox label="Producto" productos={productos} value={productoId} onChange={setProductoId} className="md:col-span-12" />
             <Select label="Talla" value={tallaStock} onChange={(e) => { setTallaStock(e.target.value); setTallaVendida(e.target.value); }} className="md:col-span-3">
               <option value="">Sin talla</option>
               {tallas.filter((t) => dispLocal(productoId, t.id) > 0).length > 0 ? (

@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
-import { Button, Input, Select, Spinner, ErrorBanner } from "@/components/ui";
+import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
+import ProductoCombobox from "@/components/ProductoCombobox";
 import CrearUnidad, { type Creada } from "@/components/CrearUnidad";
 import QrScanner from "qr-scanner";
 
@@ -216,6 +217,20 @@ export default function ConteoAlmacen() {
       .map(([imei, v]) => ({ imei, ...v }))
       .sort((a, b) => a.imei.localeCompare(b.imei));
   }, [unidades]);
+
+  // Opciones del filtro (el valor es el IMEI). Si el filtro guardado ya no tiene stock, se conserva igual.
+  const opcionesFiltro = useMemo(() => {
+    const lista = imeisEnStock.map((i) => ({
+      id: i.imei,
+      imei: i.imei,
+      nombre: i.nombre,
+      detalle: `${i.cantidad} en stock`,
+    }));
+    if (filtroImei && !lista.some((o) => o.id === filtroImei)) {
+      lista.unshift({ id: filtroImei, imei: filtroImei, nombre: "Sin stock en almacén", detalle: "" });
+    }
+    return lista;
+  }, [imeisEnStock, filtroImei]);
 
   const restaurar = useCallback((mapU: Map<string, Unidad>) => {
     try {
@@ -673,21 +688,13 @@ export default function ConteoAlmacen() {
       </div>
 
       <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
-        <Select
+        <ProductoCombobox
           label="Cuadrar solo un producto (IMEI)"
+          productos={opcionesFiltro}
           value={filtroImei}
-          onChange={(e) => setFiltroImei(e.target.value)}
-        >
-          <option value="">Todos los productos</option>
-          {filtroImei && !imeisEnStock.some((i) => i.imei === filtroImei) && (
-            <option value={filtroImei}>{filtroImei}</option>
-          )}
-          {imeisEnStock.map((i) => (
-            <option key={i.imei} value={i.imei}>
-              {i.imei} · {i.nombre} ({i.cantidad} en stock)
-            </option>
-          ))}
-        </Select>
+          onChange={setFiltroImei}
+          vacio="Todos los productos"
+        />
         {filtroImei && (
           <p className="mt-1 text-xs text-slate-500">
             Solo se cuentan las prendas de <span className="font-mono">{filtroImei}</span>; las de otros

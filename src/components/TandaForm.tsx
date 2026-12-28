@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { Button, Input, Select, ErrorBanner } from "@/components/ui";
+import ProductoCombobox from "@/components/ProductoCombobox";
 
 type Producto = { id: string; imei: string; nombre: string; tipo_talla: string };
 type Talla = { id: string; nombre: string };
@@ -139,19 +140,13 @@ export default function TandaForm() {
             const tallas = it.producto_id ? tallasPorProducto[it.producto_id] ?? [] : [];
             return (
               <div key={it.key} className="flex flex-wrap items-end gap-2">
-                <Select
+                <ProductoCombobox
                   label={`Producto ${idx + 1}`}
+                  productos={productos}
                   value={it.producto_id}
-                  onChange={(e) => cambiarProducto(it.key, e.target.value)}
+                  onChange={(id) => cambiarProducto(it.key, id)}
                   className="min-w-[240px] flex-1"
-                >
-                  <option value="">Selecciona un producto...</option>
-                  {productos.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nombre} ({p.imei})
-                    </option>
-                  ))}
-                </Select>
+                />
                 <Select
                   label="Talla"
                   value={it.talla_id}
