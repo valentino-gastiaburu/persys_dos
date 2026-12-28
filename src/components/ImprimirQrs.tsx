@@ -27,6 +27,8 @@ export default function ImprimirQrs() {
   const [fTalla, setFTalla] = useState("");
 
   const [imprimiendo, setImprimiendo] = useState(false);
+  // Por defecto TODO está seleccionado; aquí se guardan solo los que se desmarcan.
+  const [excluidos, setExcluidos] = useState<Set<string>>(new Set());
 
   const cargar = useCallback(async () => {
     const { data, error } = await api<{ filas: Fila[] }>("/api/tandas");
@@ -54,6 +56,31 @@ export default function ImprimirQrs() {
     if (fTalla && f.talla !== fTalla) return false;
     return true;
   });
+
+  const seleccionadas = filtradas.filter((f) => !excluidos.has(f.id));
+  const todasMarcadas = filtradas.length > 0 && seleccionadas.length === filtradas.length;
+  const algunaMarcada = seleccionadas.length > 0 && !todasMarcadas;
+
+  const alternarTodas = () => {
+    setExcluidos((prev) => {
+      const sig = new Set(prev);
+      // Si ya estaban todas marcadas, se desmarcan; si no, se marcan todas las visibles.
+      for (const f of filtradas) {
+        if (todasMarcadas) sig.add(f.id);
+        else sig.delete(f.id);
+      }
+      return sig;
+    });
+  };
+
+  const alternarUna = (id: string) => {
+    setExcluidos((prev) => {
+      const sig = new Set(prev);
+      if (sig.has(id)) sig.delete(id);
+      else sig.add(id);
+      return sig;
+    });
+  };
 
   useEffect(() => {
     if (!imprimiendo) return;
@@ -121,10 +148,11 @@ export default function ImprimirQrs() {
 
       <div className="mb-4 flex items-center justify-between">
         <p className="text-sm text-slate-500">
-          {filtradas.length} producto(s) único(s) con QR
+          {filtradas.length} producto(s) único(s) con QR ·{" "}
+          <strong className="text-slate-700">{seleccionadas.length} seleccionado(s)</strong>
         </p>
-        <Button onClick={() => setImprimiendo(true)} disabled={filtradas.length === 0}>
-          Imprimir QRs
+        <Button onClick={() => setImprimiendo(true)} disabled={seleccionadas.length === 0}>
+          Imprimir QRs ({seleccionadas.length})
         </Button>
       </div>
       <ErrorBanner message={error} />
@@ -136,6 +164,20 @@ export default function ImprimirQrs() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <th className="px-4 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todo"
+                    title="Seleccionar todo"
+                    checked={todasMarcadas}
+                    ref={(el) => {
+                      if (el) el.indeterminate = algunaMarcada;
+                    }}
+                    onChange={alternarTodas}
+                    disabled={filtradas.length === 0}
+                    className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600"
+                  />
+                </th>
                 <th className="px-4 py-2">Fecha y hora creación</th>
                 <th className="px-4 py-2">Código tanda</th>
                 <th className="px-4 py-2">ID</th>
@@ -147,13 +189,27 @@ export default function ImprimirQrs() {
             <tbody>
               {filtradas.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-400">
+                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
                     No hay productos únicos que coincidan.
                   </td>
                 </tr>
               )}
               {filtradas.map((f) => (
-                <tr key={f.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                <tr
+                  key={f.id}
+                  className={`border-b border-slate-100 last:border-0 hover:bg-slate-50 ${
+                    excluidos.has(f.id) ? "opacity-50" : ""
+                  }`}
+                >
+                  <td className="px-4 py-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleccionar ${f.codigo_qr}`}
+                      checked={!excluidos.has(f.id)}
+                      onChange={() => alternarUna(f.id)}
+                      className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600"
+                    />
+                  </td>
                   <td className="px-4 py-2 text-slate-600">
                     {f.fecha_creacion
                       ? new Date(f.fecha_creacion).toLocaleString("es-PE", {
@@ -180,7 +236,7 @@ export default function ImprimirQrs() {
         <div id="print-sheet" className="fixed inset-0 z-[100] overflow-y-auto bg-white p-6">
           <div className="mb-4 flex items-center justify-between print:hidden">
             <p className="text-sm text-slate-500">
-              Hoja de QRs — {filtradas.length} unidad(es). Configura tu impresora y pulsa Imprimir.
+              Hoja de QRs — {seleccionadas.length} unidad(es). Configura tu impresora y pulsa Imprimir.
             </p>
             <Button variant="secondary" onClick={() => setImprimiendo(false)}>
               Cancelar
@@ -191,7 +247,7 @@ export default function ImprimirQrs() {
             className="grid gap-x-2 gap-y-3"
             style={{ gridTemplateColumns: "repeat(auto-fill, 2.8cm)" }}
           >
-            {filtradas.map((f) => (
+            {seleccionadas.map((f) => (
               <div
                 key={f.id}
                 className="flex flex-col items-center break-inside-avoid rounded-sm border border-dashed border-slate-300 px-1 py-1"
