@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
-import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
+import { Button, Input, Select, Spinner, ErrorBanner } from "@/components/ui";
+import CrearUnidad, { type Creada } from "@/components/CrearUnidad";
 import QrScanner from "qr-scanner";
 
 const STORAGE_KEY = "persys:conteo";
@@ -34,10 +35,15 @@ type Escaneo = {
   when: number;
 };
 
+// Código escaneado que no existe en el sistema (o que no es un QR de Persys).
+type Desconocido = { codigo: string; valido: boolean; when: number };
+
 type Guardado = {
   v: number;
   iniciadoEl: number;
   escaneados: Escaneo[];
+  desconocidos?: Desconocido[];
+  filtroImei?: string;
 };
 
 const ESTADO_LABEL: Record<string, string> = {
@@ -48,6 +54,30 @@ const ESTADO_LABEL: Record<string, string> = {
   devuelto: "devuelto",
   eliminado: "eliminado",
 };
+
+function mapUnidades(rows: unknown[]): Unidad[] {
+  return rows.map((r) => {
+    const raw = r as {
+      id: string;
+      codigo_qr: string;
+      estado: string;
+      viaje: string | null;
+      pedido: string | null;
+      productos: { imei: string; nombre: string } | null;
+      tallas: { nombre: string } | null;
+    };
+    return {
+      id: raw.id,
+      codigo_qr: raw.codigo_qr,
+      estado: raw.estado,
+      imei: raw.productos?.imei ?? "—",
+      nombre: raw.productos?.nombre ?? "—",
+      talla: raw.tallas?.nombre ?? "—",
+      pedido: raw.pedido ?? null,
+      viaje: raw.viaje ?? null,
+    };
+  });
+}
 
 function genKey() {
   return `esc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -88,6 +118,12 @@ export default function ConteoAlmacen() {
   const [error, setError] = useState<string | null>(null);
   const [escaneados, setEscaneados] = useState<Escaneo[]>([]);
   const [iniciadoEl, setIniciadoEl] = useState<number | null>(null);
+  const [desconocidos, setDesconocidos] = useState<Desconocido[]>([]);
+  const [agregando, setAgregando] = useState<string | null>(null);
+  // Filtro: cuadrar solo las prendas de un IMEI ("" = todos los productos).
+  const [filtroImei, setFiltroImei] = useState("");
+  const filtroImeiRef = useRef("");
+  const unidadesByQrRef = useRef<Map<string, Unidad>>(new Map());
   const [inputQr, setInputQr] = useState("");
   const [scannerActivo, setScannerActivo] = useState(false);
   const [camMsg, setCamMsg] = useState<string | null>(null);
@@ -110,11 +146,19 @@ export default function ConteoAlmacen() {
     escaneadosRef.current = escaneados;
   }, [escaneados]);
 
+  useEffect(() => {
+    filtroImeiRef.current = filtroImei;
+  }, [filtroImei]);
+
   const unidadesByQr = useMemo(() => {
     const m = new Map<string, Unidad>();
     for (const u of unidades) m.set(u.codigo_qr, u);
     return m;
   }, [unidades]);
+
+  useEffect(() => {
+    unidadesByQrRef.current = unidadesByQr;
+  }, [unidadesByQr]);
 
   const escaneadosOk = useMemo(() => {
     const s = new Set<string>();
@@ -124,23 +168,46 @@ export default function ConteoAlmacen() {
 
   const pendientes = useMemo(() => {
     return unidades
-      .filter((u) => u.estado === "en_almacen" && !escaneadosOk.has(u.codigo_qr))
+      .filter(
+        (u) =>
+          u.estado === "en_almacen" &&
+          !escaneadosOk.has(u.codigo_qr) &&
+          (!filtroImei || u.imei === filtroImei)
+      )
       .sort(
         (a, b) =>
           a.imei.localeCompare(b.imei) ||
           a.talla.localeCompare(b.talla, undefined, { numeric: true }) ||
           a.codigo_qr.localeCompare(b.codigo_qr)
       );
-  }, [unidades, escaneadosOk]);
+  }, [unidades, escaneadosOk, filtroImei]);
 
-  const rojas = useMemo(() => escaneados.filter((e) => e.res === "fuera"), [escaneados]);
+  const rojas = useMemo(
+    () => escaneados.filter((e) => e.res === "fuera" && (!filtroImei || e.imei === filtroImei)),
+    [escaneados, filtroImei]
+  );
   const verdes = useMemo(
     () =>
       escaneados
-        .filter((e) => e.res === "ok")
+        .filter((e) => e.res === "ok" && (!filtroImei || e.imei === filtroImei))
         .sort((a, b) => (a.imei ?? "").localeCompare(b.imei ?? "") || (a.codigo ?? "").localeCompare(b.codigo ?? "")),
-    [escaneados]
+    [escaneados, filtroImei]
   );
+  const ocultasPorFiltro = escaneados.length - verdes.length - rojas.length;
+
+  // Productos (IMEI) con stock en almacén, para el filtro.
+  const imeisEnStock = useMemo(() => {
+    const m = new Map<string, { nombre: string; cantidad: number }>();
+    for (const u of unidades) {
+      if (u.estado !== "en_almacen") continue;
+      const prev = m.get(u.imei);
+      if (prev) prev.cantidad += 1;
+      else m.set(u.imei, { nombre: u.nombre, cantidad: 1 });
+    }
+    return [...m.entries()]
+      .map(([imei, v]) => ({ imei, ...v }))
+      .sort((a, b) => a.imei.localeCompare(b.imei));
+  }, [unidades]);
 
   const restaurar = useCallback((mapU: Map<string, Unidad>) => {
     try {
@@ -150,6 +217,8 @@ export default function ConteoAlmacen() {
       if (!parsed || parsed.v !== 2 || !Array.isArray(parsed.escaneados)) return;
       setEscaneados(rebuild(parsed.escaneados, mapU));
       setIniciadoEl(parsed.iniciadoEl ?? Date.now());
+      setDesconocidos((parsed.desconocidos ?? []).filter((d) => !mapU.has(d.codigo)));
+      setFiltroImei(parsed.filtroImei ?? "");
     } catch {
       try {
         localStorage.removeItem(STORAGE_KEY);
@@ -171,27 +240,7 @@ export default function ConteoAlmacen() {
         setError(error ?? "No se pudieron cargar los productos.");
         return;
       }
-      const us: Unidad[] = (data.productos_unicos ?? []).map((r) => {
-        const raw = r as {
-          id: string;
-          codigo_qr: string;
-          estado: string;
-          viaje: string | null;
-          pedido: string | null;
-          productos: { imei: string; nombre: string } | null;
-          tallas: { nombre: string } | null;
-        };
-        return {
-          id: raw.id,
-          codigo_qr: raw.codigo_qr,
-          estado: raw.estado,
-          imei: raw.productos?.imei ?? "—",
-          nombre: raw.productos?.nombre ?? "—",
-          talla: raw.tallas?.nombre ?? "—",
-          pedido: raw.pedido ?? null,
-          viaje: raw.viaje ?? null,
-        };
-      });
+      const us = mapUnidades(data.productos_unicos ?? []);
       setUnidades(us);
       const mapU = new Map<string, Unidad>();
       for (const u of us) mapU.set(u.codigo_qr, u);
@@ -203,14 +252,20 @@ export default function ConteoAlmacen() {
   }, [restaurar]);
 
   useEffect(() => {
-    if (!escaneados.length && !iniciadoEl) return;
+    if (!escaneados.length && !iniciadoEl && !desconocidos.length && !filtroImei) return;
     try {
-      const data: Guardado = { v: 2, iniciadoEl: iniciadoEl ?? Date.now(), escaneados };
+      const data: Guardado = {
+        v: 2,
+        iniciadoEl: iniciadoEl ?? Date.now(),
+        escaneados,
+        desconocidos,
+        filtroImei,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
       // ignore
     }
-  }, [escaneados, iniciadoEl]);
+  }, [escaneados, iniciadoEl, desconocidos, filtroImei]);
 
   useEffect(() => {
     return () => {
@@ -353,73 +408,121 @@ export default function ConteoAlmacen() {
     }, 200);
   }
 
-  const procesar = useCallback(
-    (rawCodigo: string) => {
-      const codigo = rawCodigo.trim().toLowerCase();
-      if (!codigo) return;
+  // Todo lo que lee (stock, filtro, escaneados) va por referencias: no se queda con datos viejos
+  // aunque la cámara siga abierta.
+  const procesar = (rawCodigo: string) => {
+    const codigo = rawCodigo.trim().toLowerCase();
+    if (!codigo) return;
 
-      const now = Date.now();
-      if (lastScanRef.current.codigo === codigo && now - lastScanRef.current.ts < 2500) {
-        return;
-      }
-      lastScanRef.current = { codigo, ts: now };
+    const now = Date.now();
+    if (lastScanRef.current.codigo === codigo && now - lastScanRef.current.ts < 2500) {
+      return;
+    }
+    lastScanRef.current = { codigo, ts: now };
 
-      const mostrarFlash = (tipo: "ok" | "err" | "warn", texto: string) => {
-        setFlash({ tipo, texto });
-        setUltimo({ tipo, texto });
-        setTimeout(() => setFlash(null), 1800);
-      };
+    const mostrarFlash = (tipo: "ok" | "err" | "warn", texto: string) => {
+      setFlash({ tipo, texto });
+      setUltimo({ tipo, texto });
+      setTimeout(() => setFlash(null), 1800);
+    };
 
-      if (!HEX8.test(codigo)) {
-        mostrarFlash("err", "QR no reconocido (código inválido).");
-        return;
-      }
+    // Lo que no existe en el sistema queda en una lista para agregarlo (o descartarlo).
+    const registrarDesconocido = (cod: string, valido: boolean) =>
+      setDesconocidos((prev) =>
+        prev.some((d) => d.codigo === cod) ? prev : [{ codigo: cod, valido, when: now }, ...prev]
+      );
 
-      const u = unidadesByQr.get(codigo);
-      const agregar = (e: Escaneo) => setEscaneados((prev) => [e, ...prev]);
+    if (!HEX8.test(codigo)) {
+      const cod = codigo.slice(0, 40);
+      registrarDesconocido(cod, false);
+      mostrarFlash(
+        "err",
+        `"${cod}" no es un QR de Persys. Quedó en "No existen en el sistema" para agregarlo o descartarlo.`
+      );
+      return;
+    }
 
-      if (!u) {
-        mostrarFlash("err", `Código no existe en el sistema: ${codigo}`);
-        return;
-      }
+    const u = unidadesByQrRef.current.get(codigo);
+    const agregar = (e: Escaneo) => setEscaneados((prev) => [e, ...prev]);
 
-      if (u.estado !== "en_almacen") {
-        agregar({
-          key: genKey(),
-          codigo,
-          res: "fuera",
-          estado: u.estado,
-          imei: u.imei,
-          nombre: u.nombre,
-          talla: u.talla,
-          pedido: u.pedido ?? undefined,
-          viaje: u.viaje ?? undefined,
-          when: now,
-        });
-        mostrarFlash("warn", `No debería estar en stock: ${u.imei} (${u.talla}) — ${ESTADO_LABEL[u.estado] ?? u.estado}`);
-        return;
-      }
+    if (!u) {
+      registrarDesconocido(codigo, true);
+      mostrarFlash("err", `Código no existe en el sistema: ${codigo}. Quedó en la lista para agregarlo.`);
+      return;
+    }
 
-      const ya = escaneadosRef.current.some((e) => e.codigo === codigo);
-      if (ya) {
-        mostrarFlash("warn", `Ya escaneado (no se agrega): ${codigo} — ${u.imei} (${u.talla})`);
-        return;
-      }
+    const filtro = filtroImeiRef.current;
+    if (filtro && u.imei !== filtro) {
+      mostrarFlash("warn", `Es de otro producto (${u.imei}). Estás cuadrando solo ${filtro}: no se cuenta.`);
+      return;
+    }
 
+    if (u.estado !== "en_almacen") {
       agregar({
         key: genKey(),
         codigo,
-        res: "ok",
+        res: "fuera",
         estado: u.estado,
         imei: u.imei,
         nombre: u.nombre,
         talla: u.talla,
+        pedido: u.pedido ?? undefined,
+        viaje: u.viaje ?? undefined,
         when: now,
       });
-      mostrarFlash("ok", `OK: ${u.imei} (${u.talla})`);
-    },
-    [unidadesByQr]
-  );
+      mostrarFlash("warn", `No debería estar en stock: ${u.imei} (${u.talla}) — ${ESTADO_LABEL[u.estado] ?? u.estado}`);
+      return;
+    }
+
+    const ya = escaneadosRef.current.some((e) => e.codigo === codigo);
+    if (ya) {
+      mostrarFlash("warn", `Ya escaneado (no se agrega): ${codigo} — ${u.imei} (${u.talla})`);
+      return;
+    }
+
+    agregar({
+      key: genKey(),
+      codigo,
+      res: "ok",
+      estado: u.estado,
+      imei: u.imei,
+      nombre: u.nombre,
+      talla: u.talla,
+      when: now,
+    });
+    mostrarFlash("ok", `OK: ${u.imei} (${u.talla})`);
+  };
+
+  async function recargarUnidades() {
+    const { data } = await api<{ productos_unicos: unknown[] }>("/api/productos-unicos");
+    if (data) setUnidades(mapUnidades(data.productos_unicos ?? []));
+  }
+
+  function descartar(codigo: string) {
+    setDesconocidos((prev) => prev.filter((d) => d.codigo !== codigo));
+    setAgregando((a) => (a === codigo ? null : a));
+  }
+
+  // La prenda ya se creó en el sistema: sale de la lista y cuenta como escaneada.
+  function alCrear(desc: Desconocido, msg: string, creada: Creada) {
+    descartar(desc.codigo);
+    void recargarUnidades();
+    setEscaneados((prev) => [
+      {
+        key: genKey(),
+        codigo: creada.codigo_qr,
+        res: "ok",
+        estado: "en_almacen",
+        imei: creada.imei,
+        nombre: creada.nombre,
+        talla: creada.talla,
+        when: Date.now(),
+      },
+      ...prev,
+    ]);
+    setFlash({ tipo: "ok", texto: msg });
+    setTimeout(() => setFlash(null), 8000);
+  }
 
   function quitar(k: string) {
     setEscaneados((prev) => prev.filter((e) => e.key !== k));
@@ -428,6 +531,9 @@ export default function ConteoAlmacen() {
   function nuevoConteo() {
     detenerScanner();
     setEscaneados([]);
+    setDesconocidos([]);
+    setAgregando(null);
+    setFiltroImei("");
     setIniciadoEl(null);
     setFlash(null);
     setInputQr("");
@@ -520,10 +626,81 @@ export default function ConteoAlmacen() {
           </Button>
         </form>
         <span className="text-xs text-slate-400">
-          Escaneadas {escaneados.length} · Fuera de lugar {rojas.length} · Faltan en stock{" "}
-          {pendientes.length}
+          Escaneadas {verdes.length + rojas.length} · Fuera de lugar {rojas.length} · Faltan en stock{" "}
+          {pendientes.length} · No existen {desconocidos.length}
         </span>
       </div>
+
+      <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+        <Select
+          label="Cuadrar solo un producto (IMEI)"
+          value={filtroImei}
+          onChange={(e) => setFiltroImei(e.target.value)}
+        >
+          <option value="">Todos los productos</option>
+          {filtroImei && !imeisEnStock.some((i) => i.imei === filtroImei) && (
+            <option value={filtroImei}>{filtroImei}</option>
+          )}
+          {imeisEnStock.map((i) => (
+            <option key={i.imei} value={i.imei}>
+              {i.imei} · {i.nombre} ({i.cantidad} en stock)
+            </option>
+          ))}
+        </Select>
+        {filtroImei && (
+          <p className="mt-1 text-xs text-slate-500">
+            Solo se cuentan las prendas de <span className="font-mono">{filtroImei}</span>; las de otros
+            productos se ignoran al escanear.
+            {ocultasPorFiltro > 0 && <> Hay {ocultasPorFiltro} escaneada(s) de otros productos ocultas.</>}
+          </p>
+        )}
+      </div>
+
+      {desconocidos.length > 0 && (
+        <div className="rounded-lg border-2 border-red-300 bg-red-50 p-3">
+          <p className="text-sm font-semibold text-red-800">
+            No existen en el sistema ({desconocidos.length})
+          </p>
+          <p className="text-xs text-red-700">
+            Escaneaste estos códigos y no están registrados. Agrégalos al sistema o descártalos.
+          </p>
+          <ul className="mt-2 space-y-2">
+            {desconocidos.map((d) => (
+              <li key={d.codigo} className="rounded-lg border border-red-200 bg-white p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-semibold text-slate-800">{d.codigo}</span>
+                  {!d.valido && (
+                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">
+                      no es un QR de Persys
+                    </span>
+                  )}
+                  <div className="ml-auto flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="success"
+                      onClick={() => setAgregando(agregando === d.codigo ? null : d.codigo)}
+                    >
+                      {agregando === d.codigo ? "Cerrar" : "Agregar al sistema"}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => descartar(d.codigo)}>
+                      Descartar
+                    </Button>
+                  </div>
+                </div>
+                {agregando === d.codigo && (
+                  <div className="mt-3">
+                    <CrearUnidad
+                      codigo={d.codigo}
+                      formatoValido={d.valido}
+                      onCreada={(msg, creada) => alCrear(d, msg, creada)}
+                    />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {loading ? (
         <Spinner label="Cargando stock..." />
@@ -657,10 +834,10 @@ export default function ConteoAlmacen() {
                 <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Lo que vas escaneando
                 </span>
-                <span className="text-xs text-slate-400">{escaneados.length} escaneados</span>
+                <span className="text-xs text-slate-400">{verdes.length + rojas.length} escaneados</span>
               </div>
 
-              {escaneados.length === 0 ? (
+              {verdes.length + rojas.length === 0 ? (
                 <p className="px-3 py-8 text-center text-sm text-slate-400">
                   Aún no escaneas nada.
                 </p>

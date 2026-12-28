@@ -1051,3 +1051,12 @@ e historial `ingreso`. Stock en almacén = 205 + 2 unidades entregadas. NO se ca
 `edf2a8b0` (ya existe, entregada), QR mal escritos `0e4abbf`, `72245f1` (0901TAR XL), `02006eaf5`
 (0123OS L), `b0ae0c8`, `856c0ca` (0707GMA L/XL), `0438NVG` talla XS (`035bfbf`), y `0705RCN` (f8f80e4f):
 ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y trae 1 QR.
+
+### Conteo de almacén: códigos desconocidos y filtro por IMEI (28/dic/2026)
+- Un código escaneado que no existe (o no es QR de Persys, 8 hex) queda en la lista "No existen en el
+  sistema" (persistida en localStorage junto al conteo) con "Agregar al sistema" (mismo flujo que Escanear,
+  componente compartido `CrearUnidad.tsx`; si no es QR de Persys se genera uno nuevo y se pide confirmación)
+  y "Descartar". Al agregarla cuenta como escaneada correcta.
+- Filtro "Cuadrar solo un producto (IMEI)": listas y contadores solo de ese IMEI; al escanear otro producto
+  avisa y no cuenta (lo ya escaneado de otros queda oculto, no se borra).
+- `procesar` lee todo por refs (stock, filtro, escaneados) para no quedar con datos viejos con la cámara abierta.
