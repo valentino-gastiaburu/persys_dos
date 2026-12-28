@@ -186,17 +186,36 @@ export default function ImprimirQrs() {
               Cancelar
             </Button>
           </div>
-          <div className="grid grid-cols-4 gap-3">
+          {/* Etiquetas: QR de 1,5 x 1,5 cm exactos y el texto pegado al QR. */}
+          <div
+            className="grid gap-x-2 gap-y-3"
+            style={{ gridTemplateColumns: "repeat(auto-fill, 2.8cm)" }}
+          >
             {filtradas.map((f) => (
               <div
                 key={f.id}
-                className="flex flex-col items-center justify-center gap-1 break-inside-avoid rounded border border-dashed border-slate-300 p-2"
+                className="flex flex-col items-center break-inside-avoid rounded-sm border border-dashed border-slate-300 px-1 py-1"
+                style={{ width: "2.8cm" }}
               >
-                <p className="text-center text-xs font-bold text-slate-800">
+                <p
+                  className="w-full truncate text-center font-bold text-slate-900"
+                  style={{ fontSize: "7pt", lineHeight: 1.1 }}
+                >
                   {f.imei ?? "—"}-{f.talla ?? "—"}
                 </p>
-                <QRCodeSVG value={f.codigo_qr} size={120} level="H" marginSize={4} />
-                <p className="font-mono text-xs text-slate-700">{f.codigo_qr}</p>
+                <QRCodeSVG
+                  value={f.codigo_qr}
+                  size={57}
+                  level="M"
+                  marginSize={1}
+                  style={{ width: "1.5cm", height: "1.5cm", display: "block" }}
+                />
+                <p
+                  className="font-mono text-slate-800"
+                  style={{ fontSize: "7pt", lineHeight: 1.1 }}
+                >
+                  {f.codigo_qr}
+                </p>
               </div>
             ))}
           </div>

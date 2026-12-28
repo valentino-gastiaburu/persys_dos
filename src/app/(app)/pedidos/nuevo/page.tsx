@@ -745,7 +745,7 @@ export default function NuevoPedidoPage() {
             <Select label="Talla" value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); }} className="md:col-span-2">
                 {requiereTalla ? (
                   <>
-                    <option value="" disabled>Elige talla</option>
+                    <option value="" disabled hidden>Elige talla</option>
                     {tallasConStock.length > 0 ? (
                       tallasConStock.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -758,7 +758,7 @@ export default function NuevoPedidoPage() {
                   </>
                 ) : (
                   <>
-                    <option value="">Sin talla</option>
+                    <option value="" hidden>Sin talla</option>
                     {tallasConStock.length > 0 ? (
                       tallasConStock.map((t) => (
                         <option key={t.id} value={t.id}>

@@ -13,7 +13,8 @@ body {
 
 @media print {
   @page {
-    size: A4 portrait;
+    /* Sin 'size': el tamaño y la orientación los elige el diálogo de impresión
+       (A4, etiquetas adhesivas, rollo, etc.). */
     margin: 10mm;
   }
 
