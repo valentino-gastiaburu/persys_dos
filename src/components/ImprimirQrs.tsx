@@ -242,7 +242,7 @@ export default function ImprimirQrs() {
               Cancelar
             </Button>
           </div>
-          {/* Etiquetas: QR de 1,5 x 1,5 cm exactos y el texto pegado al QR. */}
+          {/* Etiquetas: QR de 1,65 x 1,65 cm exactos y el texto pegado al QR. */}
           <div
             className="grid gap-x-2 gap-y-3"
             style={{ gridTemplateColumns: "repeat(auto-fill, 2.8cm)" }}
@@ -254,20 +254,20 @@ export default function ImprimirQrs() {
                 style={{ width: "2.8cm" }}
               >
                 <p
-                  className="font-mono text-slate-800"
-                  style={{ fontSize: "5.5pt", lineHeight: 1.1 }}
+                  className="font-mono font-normal text-slate-900"
+                  style={{ fontSize: "8pt", lineHeight: 1.1 }}
                 >
                   {f.codigo_qr}
                 </p>
                 <QRCodeSVG
                   value={f.codigo_qr}
-                  size={57}
+                  size={62}
                   level="M"
                   marginSize={1}
-                  style={{ width: "1.5cm", height: "1.5cm", display: "block" }}
+                  style={{ width: "1.65cm", height: "1.65cm", display: "block" }}
                 />
                 <p
-                  className="flex w-full items-baseline justify-center gap-1.5 font-bold text-slate-900"
+                  className="flex w-full items-baseline justify-center gap-1.5 font-normal text-slate-900"
                   style={{ fontSize: "5.5pt", lineHeight: 1.1 }}
                 >
                   <span className="truncate">{f.imei ?? "—"}</span>
