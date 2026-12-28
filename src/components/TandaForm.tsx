@@ -5,7 +5,13 @@ import { api } from "@/lib/api";
 import { Button, Input, Select, ErrorBanner } from "@/components/ui";
 import ProductoCombobox from "@/components/ProductoCombobox";
 
-type Producto = { id: string; imei: string; nombre: string; tipo_talla: string };
+type Producto = {
+  id: string;
+  imei: string;
+  nombre: string;
+  tipo_talla: string;
+  es_dropship?: boolean;
+};
 type Talla = { id: string; nombre: string };
 type Item = { key: string; producto_id: string; talla_id: string; cantidad: string };
 type TandaResumen = {
@@ -39,7 +45,10 @@ export default function TandaForm() {
         api<{ productos: Producto[] }>("/api/productos"),
         api<{ tandas: TandaResumen[] }>("/api/tandas"),
       ]);
-      setProductos(p.data?.productos ?? []);
+      // Dropship / sin talla no tienen stock físico ni QR: no se les crean unidades.
+      setProductos(
+        (p.data?.productos ?? []).filter((x) => !x.es_dropship && x.tipo_talla !== "sin_talla")
+      );
       setTandas(t.data?.tandas ?? []);
     })();
   }, []);
@@ -113,6 +122,7 @@ export default function TandaForm() {
     if (error) setError(error);
     else if (data) {
       setResultado({ codigo: data.tanda.codigo, creados: data.creados });
+      setItems([nuevoItem()]); // deja el formulario limpio para la siguiente tanda
       recargarTandas();
     }
   }
