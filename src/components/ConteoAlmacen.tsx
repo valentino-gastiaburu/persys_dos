@@ -124,6 +124,14 @@ export default function ConteoAlmacen() {
   const [filtroImei, setFiltroImei] = useState("");
   const filtroImeiRef = useRef("");
   const unidadesByQrRef = useRef<Map<string, Unidad>>(new Map());
+  // Aviso grande que aparece arriba y se desvanece (se ve incluso con la cámara abierta).
+  const [toast, setToast] = useState<{
+    id: number;
+    tipo: "ok" | "err" | "warn";
+    titulo: string;
+    detalle: string;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [inputQr, setInputQr] = useState("");
   const [scannerActivo, setScannerActivo] = useState(false);
   const [camMsg, setCamMsg] = useState<string | null>(null);
@@ -420,10 +428,15 @@ export default function ConteoAlmacen() {
     }
     lastScanRef.current = { codigo, ts: now };
 
-    const mostrarFlash = (tipo: "ok" | "err" | "warn", texto: string) => {
+    const mostrarFlash = (tipo: "ok" | "err" | "warn", texto: string, detalle?: string) => {
       setFlash({ tipo, texto });
       setUltimo({ tipo, texto });
       setTimeout(() => setFlash(null), 1800);
+      const titulo =
+        tipo === "ok" ? "Escaneado correctamente" : tipo === "warn" ? "Atención" : "No se pudo contar";
+      setToast({ id: Date.now(), tipo, titulo, detalle: detalle ?? texto });
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 2000);
     };
 
     // Lo que no existe en el sistema queda en una lista para agregarlo (o descartarlo).
@@ -490,7 +503,7 @@ export default function ConteoAlmacen() {
       talla: u.talla,
       when: now,
     });
-    mostrarFlash("ok", `OK: ${u.imei} (${u.talla})`);
+    mostrarFlash("ok", `OK: ${u.imei} (${u.talla})`, `${u.nombre} · talla ${u.talla}`);
   };
 
   async function recargarUnidades() {
@@ -552,6 +565,34 @@ export default function ConteoAlmacen() {
 
   return (
     <div className="space-y-4">
+      {toast && (
+        <div
+          key={toast.id}
+          className="pointer-events-none fixed inset-x-0 top-6 z-[60] flex justify-center px-4"
+          style={{ animation: "conteo-toast 2s ease-out forwards" }}
+          role="status"
+          aria-live="polite"
+        >
+          <style>{`@keyframes conteo-toast { 0% { opacity: 0; transform: translateY(-10px) scale(0.96); } 10% { opacity: 1; transform: translateY(0) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-4px); } }`}</style>
+          <div
+            className={`flex max-w-sm items-center gap-3 rounded-2xl px-5 py-3 text-white shadow-xl ${
+              toast.tipo === "ok"
+                ? "bg-emerald-600"
+                : toast.tipo === "warn"
+                  ? "bg-amber-500"
+                  : "bg-red-600"
+            }`}
+          >
+            <span className="text-3xl leading-none">
+              {toast.tipo === "ok" ? "✓" : toast.tipo === "warn" ? "!" : "✕"}
+            </span>
+            <div>
+              <p className="text-base font-bold">{toast.titulo}</p>
+              <p className="text-sm opacity-95">{toast.detalle}</p>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-800">Conteo de almacén</h2>

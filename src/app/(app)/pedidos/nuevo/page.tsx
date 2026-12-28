@@ -11,7 +11,18 @@ type Producto = {
   nombre: string;
   tipo_talla?: string;
   es_dropship?: boolean;
+  // stock de ventas: [tipo de talla][nombre de talla] = unidades libres
+  stock_ventas?: Record<string, Record<string, number>>;
 };
+
+// ¿Se puede vender algo de este producto? Dropship y "sin talla" no manejan stock por
+// talla (siempre disponibles). Si la API no trajo el dato, no se marca como agotado.
+function sinStock(p: Producto): boolean {
+  if (p.es_dropship || p.tipo_talla === "sin_talla" || !p.stock_ventas) return false;
+  return !Object.values(p.stock_ventas).some((porTalla) =>
+    Object.values(porTalla).some((n) => n > 0)
+  );
+}
 type Talla = { id: string; nombre: string; cantidad: number; cantidad_ventas: number };
 type Cliente = {
   id: string;
@@ -215,10 +226,11 @@ export default function NuevoPedidoPage() {
 
   const filtradosProd = useMemo(() => {
     const q = prodQ.trim().toLowerCase();
-    if (!q) return productos.slice(0, 20);
-    return productos
-      .filter((p) => p.nombre.toLowerCase().includes(q) || p.imei.toLowerCase().includes(q))
-      .slice(0, 20);
+    const base = q
+      ? productos.filter((p) => p.nombre.toLowerCase().includes(q) || p.imei.toLowerCase().includes(q))
+      : productos;
+    // Primero los que tienen stock; dentro de cada grupo se conserva el orden por nombre.
+    return [...base.filter((p) => !sinStock(p)), ...base.filter((p) => sinStock(p))].slice(0, 20);
   }, [prodQ, productos]);
 
   const opcionesVendedoras = useMemo(() => {
@@ -707,13 +719,23 @@ export default function NuevoPedidoPage() {
                           e.preventDefault();
                           elegirProducto(p);
                         }}
-                        className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                        className={`flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50 ${
+                          sinStock(p) ? "bg-slate-50" : ""
+                        }`}
                       >
                         <div>
-                          <p className="text-sm font-medium">{p.nombre}</p>
-                          <p className="text-xs text-slate-500">{p.imei}</p>
+                          <p className={`text-sm font-medium ${sinStock(p) ? "text-slate-400" : ""}`}>
+                            {p.nombre}
+                          </p>
+                          <p className={`text-xs ${sinStock(p) ? "text-slate-300" : "text-slate-500"}`}>
+                            {p.imei}
+                          </p>
                         </div>
-                        <span className="text-xs text-blue-600">Elegir</span>
+                        {sinStock(p) ? (
+                          <span className="text-xs font-medium text-slate-400">(sin stock)</span>
+                        ) : (
+                          <span className="text-xs text-blue-600">Elegir</span>
+                        )}
                       </button>
                     ))}
                   </div>
