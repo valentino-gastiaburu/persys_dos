@@ -254,10 +254,10 @@ export default function ImprimirQrs() {
                 style={{ width: "2.8cm" }}
               >
                 <p
-                  className="w-full truncate text-center font-bold text-slate-900"
-                  style={{ fontSize: "7pt", lineHeight: 1.1 }}
+                  className="font-mono text-slate-800"
+                  style={{ fontSize: "5.5pt", lineHeight: 1.1 }}
                 >
-                  {f.imei ?? "—"}-{f.talla ?? "—"}
+                  {f.codigo_qr}
                 </p>
                 <QRCodeSVG
                   value={f.codigo_qr}
@@ -267,10 +267,12 @@ export default function ImprimirQrs() {
                   style={{ width: "1.5cm", height: "1.5cm", display: "block" }}
                 />
                 <p
-                  className="font-mono text-slate-800"
-                  style={{ fontSize: "7pt", lineHeight: 1.1 }}
+                  className="flex w-full items-baseline justify-center gap-1.5 font-bold text-slate-900"
+                  style={{ fontSize: "5.5pt", lineHeight: 1.1 }}
                 >
-                  {f.codigo_qr}
+                  <span className="truncate">{f.imei ?? "—"}</span>
+                  <span>-</span>
+                  <span className="shrink-0">{f.talla ?? "—"}</span>
                 </p>
               </div>
             ))}
