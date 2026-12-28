@@ -40,7 +40,7 @@ type Asignable = {
 };
 
 type Info =
-  | { existe: false; codigo: string }
+  | { existe: false; codigo: string; formato_valido?: boolean }
   | {
       existe: true;
       codigo: string;
@@ -94,8 +94,15 @@ export default function EscanerAlmacen() {
     setError(null);
     setExito(null);
     setInfo(null);
+    if (!codigo) return;
     if (!HEX8.test(codigo)) {
-      setError("Ese QR no es de un producto de Persys. Prueba con otro.");
+      // No es un QR de Persys (texto cualquiera, QR de otra cosa o mal escrito):
+      // no se consulta la base, pero igual se ofrece agregar la prenda.
+      setInfo({
+        existe: false,
+        codigo: codigo.length > 24 ? `${codigo.slice(0, 24)}…` : codigo,
+        formato_valido: false,
+      });
       setFase("resultado");
       return;
     }
@@ -268,6 +275,7 @@ export default function EscanerAlmacen() {
           {info && !info.existe && (
             <CrearUnidad
               codigo={info.codigo}
+              formatoValido={info.formato_valido !== false}
               onCreada={(msg) => {
                 setInfo(null);
                 setExito(msg);
@@ -379,7 +387,15 @@ function ResultadoExiste({
   );
 }
 
-function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: string) => void }) {
+function CrearUnidad({
+  codigo,
+  formatoValido,
+  onCreada,
+}: {
+  codigo: string;
+  formatoValido: boolean;
+  onCreada: (msg: string) => void;
+}) {
   const [productos, setProductos] = useState<ProductoLista[] | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [producto, setProducto] = useState<ProductoLista | null>(null);
@@ -387,6 +403,8 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
   const [tallaId, setTallaId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
+  // Con un código que no es QR de Persys se pide confirmar antes de agregar.
+  const [confirmando, setConfirmando] = useState(false);
 
   useEffect(() => {
     let vivo = true;
@@ -437,11 +455,16 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
     if (!producto || !tallaId) return;
     setGuardando(true);
     setError(null);
-    const { data, error: err } = await api<{ nombre: string; talla: string }>(
+    // Con un QR de Persys se usa ese mismo código; si no lo es, el servidor genera uno nuevo.
+    const { data, error: err } = await api<{ nombre: string; talla: string; codigo_qr: string }>(
       "/api/escanear/crear",
       {
         method: "POST",
-        body: JSON.stringify({ codigo_qr: codigo, producto_id: producto.id, talla_id: tallaId }),
+        body: JSON.stringify({
+          codigo_qr: formatoValido ? codigo : undefined,
+          producto_id: producto.id,
+          talla_id: tallaId,
+        }),
       }
     );
     setGuardando(false);
@@ -449,7 +472,11 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
       setError(err ?? "No se pudo agregar al stock.");
       return;
     }
-    onCreada(`Listo: ${data.nombre} (talla ${data.talla}) se agregó al stock con el QR ${codigo}.`);
+    onCreada(
+      formatoValido
+        ? `Listo: ${data.nombre} (talla ${data.talla}) se agregó al stock con el QR ${data.codigo_qr}.`
+        : `Listo: ${data.nombre} (talla ${data.talla}) se agregó al stock con un QR NUEVO: ${data.codigo_qr}. Imprímelo desde Productos Únicos y pégalo en la prenda.`
+    );
   }
 
   const tallaNombre = tallas?.find((t) => t.id === tallaId)?.nombre;
@@ -458,10 +485,28 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
     <div className="space-y-3">
       <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
         <p className="text-xl font-bold text-red-800">Este código no existe</p>
-        <p className="mt-1 text-sm text-slate-700">
-          El QR <span className="font-mono">{codigo}</span> no está registrado. Puedes agregarlo al
-          stock.
-        </p>
+        {formatoValido ? (
+          <p className="mt-1 text-sm text-slate-700">
+            El QR <span className="font-mono">{codigo}</span> no está registrado. Puedes agregarlo
+            al stock.
+          </p>
+        ) : (
+          <div className="mt-1 space-y-1 text-sm text-slate-700">
+            <p>
+              <span className="font-mono font-semibold">{codigo}</span> no pertenece al stock porque{" "}
+              <strong>no es un QR de Persys</strong>.
+            </p>
+            <p>
+              Los QR de Persys tienen exactamente 8 caracteres, solo números y letras de la a a la
+              f (otras letras, como la t, no valen). Puede que se haya leído mal, que esté mal
+              escrito o que sea de otra cosa.
+            </p>
+            <p>
+              Si de todas formas quieres agregar la prenda, el sistema le creará un QR nuevo para
+              que lo imprimas y lo pegues.
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -508,6 +553,7 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
                   setProducto(null);
                   setTallas(null);
                   setTallaId("");
+                  setConfirmando(false);
                 }}
               >
                 Cambiar
@@ -525,7 +571,10 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
                   {tallas.map((t) => (
                     <button
                       key={t.id}
-                      onClick={() => setTallaId(t.id)}
+                      onClick={() => {
+                        setTallaId(t.id);
+                        setConfirmando(false);
+                      }}
                       className={`rounded-lg border px-2 py-3 text-sm font-semibold ${
                         tallaId === t.id
                           ? "border-blue-600 bg-blue-600 text-white"
@@ -539,19 +588,51 @@ function CrearUnidad({ codigo, onCreada }: { codigo: string; onCreada: (msg: str
               )}
             </div>
 
-            <Button
-              size="lg"
-              variant="success"
-              className="w-full"
-              disabled={!tallaId || guardando}
-              onClick={() => void crear()}
-            >
-              {guardando
-                ? "Agregando..."
-                : tallaId
-                  ? `Agregar al stock (talla ${tallaNombre})`
-                  : "Elige una talla"}
-            </Button>
+            {confirmando ? (
+              <div className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-50 p-4">
+                <p className="text-sm font-semibold text-amber-900">¿Seguro que quieres agregarla?</p>
+                <p className="text-sm text-amber-900">
+                  <span className="font-mono">{codigo}</span> <strong>no es un QR de Persys</strong>,
+                  por eso no pertenece al stock. Si continúas, se agregará{" "}
+                  <strong>
+                    {producto.nombre} (talla {tallaNombre})
+                  </strong>{" "}
+                  con un QR nuevo que tendrás que imprimir y pegar en la prenda.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    className="flex-1"
+                    disabled={guardando}
+                    onClick={() => setConfirmando(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    variant="success"
+                    className="flex-1"
+                    disabled={guardando}
+                    onClick={() => void crear()}
+                  >
+                    {guardando ? "Agregando..." : "Sí, agregar"}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                size="lg"
+                variant="success"
+                className="w-full"
+                disabled={!tallaId || guardando}
+                onClick={() => (formatoValido ? void crear() : setConfirmando(true))}
+              >
+                {guardando
+                  ? "Agregando..."
+                  : tallaId
+                    ? `Agregar al stock (talla ${tallaNombre})`
+                    : "Elige una talla"}
+              </Button>
+            )}
           </>
         )}
       </div>

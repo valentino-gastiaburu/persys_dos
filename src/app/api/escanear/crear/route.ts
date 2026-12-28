@@ -3,23 +3,26 @@ import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { TIPO_TALLA_TIPOS } from "@/lib/productos";
+import { randomHexCode } from "@/lib/utils";
 
 const HEX8 = /^[0-9a-f]{8}$/;
 
 // POST /api/escanear/crear
-// Da de alta UNA unidad física que ya tiene su QR pegado pero no existe en el
-// sistema: { codigo_qr, producto_id, talla_id }. Usa el código escaneado (no
-// genera uno nuevo) y deja kardex + historial como la entrada manual de stock.
+// Da de alta UNA unidad física que no existe en el sistema: { codigo_qr?, producto_id,
+// talla_id }. Si llega codigo_qr (un QR de Persys de 8 hex) usa ese mismo código; si
+// no llega, genera uno nuevo. Deja kardex + historial como la entrada manual de stock.
 export async function POST(request: NextRequest) {
   const { user, error } = await requireRoles(["almacen", "controller", "admin"]);
   if (error) return error;
 
   const body = await request.json().catch(() => ({}));
-  const codigo = String(body.codigo_qr ?? "").trim().toLowerCase();
+  const enviado = String(body.codigo_qr ?? "").trim().toLowerCase();
   const productoId = String(body.producto_id ?? "");
   const tallaId = String(body.talla_id ?? "");
 
-  if (!HEX8.test(codigo)) {
+  // Si llega un código debe ser un QR de Persys (8 hex). Si no llega ninguno
+  // (la prenda tenía un QR ajeno o ilegible), se genera uno nuevo más abajo.
+  if (enviado && !HEX8.test(enviado)) {
     return Response.json({ error: "Código QR inválido" }, { status: 400 });
   }
   if (!productoId) return Response.json({ error: "Elige el tipo de prenda" }, { status: 400 });
@@ -48,6 +51,22 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
   if (!talla || !tipos.includes(talla.tipo as string)) {
     return Response.json({ error: "Ese producto no tiene esa talla" }, { status: 400 });
+  }
+
+  let codigo = enviado;
+  if (!codigo) {
+    for (let i = 0; i < 10 && !codigo; i++) {
+      const candidato = randomHexCode(8);
+      const { data: choque } = await supabase
+        .from("productos_unicos")
+        .select("id")
+        .eq("codigo_qr", candidato)
+        .maybeSingle();
+      if (!choque) codigo = candidato;
+    }
+    if (!codigo) {
+      return Response.json({ error: "No se pudo generar un QR nuevo. Intenta de nuevo." }, { status: 500 });
+    }
   }
 
   const { data: existente } = await supabase
