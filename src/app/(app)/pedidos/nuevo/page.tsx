@@ -133,7 +133,18 @@ export default function NuevoPedidoPage() {
   const [selPrecio, setSelPrecio] = useState("");
   const [selGenero, setSelGenero] = useState("dama");
 
-  const [error, setError] = useState<string | null>(null);
+  // Errores por campo (campo en rojo + mensaje al lado) y resumen junto a los botones de guardar.
+  const [errCampos, setErrCampos] = useState<Record<string, string>>({});
+  const [errGuardar, setErrGuardar] = useState<string | null>(null);
+  const quitarErr = (k: string) => {
+    setErrGuardar(null);
+    setErrCampos((prev) => {
+      if (!(k in prev)) return prev;
+      const { [k]: _omit, ...resto } = prev;
+      void _omit;
+      return resto;
+    });
+  };
   const [loading, setLoading] = useState(false);
   const [conflictos, setConflictos] = useState<ConflictoStock[] | null>(null);
 
@@ -251,13 +262,18 @@ export default function NuevoPedidoPage() {
   }
 
   function elegirProducto(p: Producto) {
+    quitarErr("producto");
     setSelProducto(p.id);
     setProdQ(`${p.nombre} (${p.imei})`);
     setProdAbierto(false);
   }
 
   function agregarLinea() {
-    setError(null);
+    setErrCampos((prev) => {
+      const { talla: _t, cantidad: _c, ...resto } = prev;
+      void _t; void _c;
+      return resto;
+    });
     if (!selProducto) return;
     const p = productos.find((x) => x.id === selProducto);
     const cant = Number(selCantidad);
@@ -266,7 +282,7 @@ export default function NuevoPedidoPage() {
 
     const requiere = p.tipo_talla !== "sin_talla";
     if (requiere && !selTalla) {
-      setError("Este producto maneja tallas: elige una talla con stock disponible.");
+      setErrCampos((prev) => ({ ...prev, talla: "Elige una talla con stock para añadir este producto." }));
       return;
     }
 
@@ -280,9 +296,10 @@ export default function NuevoPedidoPage() {
         .filter((l) => l.producto_id === p.id && l.talla_stock === tallaStockId)
         .reduce((acc, l) => acc + l.cantidad, 0);
       if (yaEnLineas + cant > disponible) {
-        setError(
-          `La cantidad supera el stock disponible (${disponible} unidad(es) en esa talla, ya tienes ${yaEnLineas} en la lista).`
-        );
+        setErrCampos((prev) => ({
+          ...prev,
+          cantidad: `Supera el stock: hay ${disponible} unidad(es) en esa talla y ya tienes ${yaEnLineas} en la lista.`,
+        }));
         return;
       }
     }
@@ -326,13 +343,27 @@ export default function NuevoPedidoPage() {
     setSelTallaVendida("");
     setSelCantidad("1");
     setSelPrecio("");
+    quitarErr("productos");
   }
 
   async function guardar(confirmar: boolean) {
-    setError(null);
-    if (lineas.length === 0) return setError("Agrega al menos un producto");
-    if (confirmar && !cliente) return setError("Selecciona un cliente");
-    if (confirmar && !fechaEntrega) return setError("Indica la fecha de entrega");
+    setErrGuardar(null);
+    const faltas: Record<string, string> = {};
+    if (lineas.length === 0)
+      faltas.productos = selProducto
+        ? "Elegiste un producto pero no lo añadiste: toca «Añadir este producto» antes de guardar."
+        : "Agrega al menos un producto al pedido.";
+    if (confirmar && !cliente) faltas.cliente = "Falta seleccionar el cliente.";
+    if (confirmar && !fechaEntrega) faltas.fecha = "Falta indicar la fecha de entrega.";
+    if (Object.keys(faltas).length > 0) {
+      setErrCampos(faltas);
+      const nombres: Record<string, string> = { productos: "productos", cliente: "cliente", fecha: "fecha de entrega" };
+      setErrGuardar(`No se puede guardar: falta ${Object.keys(faltas).map((k) => nombres[k]).join(", ")}.`);
+      const primero = ["cliente", "productos", "fecha"].find((k) => faltas[k]);
+      document.getElementById(`campo-${primero}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setErrCampos({});
     setLoading(true);
 
     // Si viene comprobante (parte única y pagó), subirlo primero a Google Drive.
@@ -347,7 +378,7 @@ export default function NuevoPedidoPage() {
       );
       if (r.error || !r.data?.ok || !r.data.comprobante) {
         setSubiendo(false);
-        setError(r.error || "No se pudo subir el comprobante. Intenta de nuevo.");
+        setErrGuardar(`No se pudo subir el comprobante: ${r.error || "intenta de nuevo."}`);
         setLoading(false);
         return;
       }
@@ -413,7 +444,7 @@ export default function NuevoPedidoPage() {
         setConflictos(data.conflictos);
         return;
       }
-      return setError(err ?? "No se pudo crear el pedido");
+      return setErrGuardar(`No se pudo guardar el pedido: ${err ?? "error desconocido."}`);
     }
 
     router.push(`/pedidos/${data.pedido.id}`);
@@ -423,11 +454,14 @@ export default function NuevoPedidoPage() {
   return (
     <div>
       <h1 className="mb-6 text-2xl font-bold text-slate-800">Nuevo pedido</h1>
-      <ErrorBanner message={error} />
 
       <div className="space-y-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <section
+          id="campo-cliente"
+          className={`rounded-xl border bg-white p-5 ${errCampos.cliente ? "border-red-400 ring-2 ring-red-100" : "border-slate-200"}`}
+        >
           <h2 className="mb-3 text-sm font-semibold text-slate-700">Cliente</h2>
+          {errCampos.cliente && <p className="mb-2 text-sm font-medium text-red-600">{errCampos.cliente}</p>}
           {cliente ? (
             <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
               <div>
@@ -450,6 +484,7 @@ export default function NuevoPedidoPage() {
           ) : (
             <div className="relative">
               <Input
+                danger={!!errCampos.cliente}
                 placeholder="Escribe el número o nombre del cliente..."
                 value={qCliente}
                 onChange={(e) => {
@@ -488,6 +523,7 @@ export default function NuevoPedidoPage() {
                           onMouseDown={(e) => {
                             e.preventDefault();
                             setCliente(c);
+                            quitarErr("cliente");
                             setQCliente("");
                             setClienteAbierto(false);
                           }}
@@ -534,15 +570,19 @@ export default function NuevoPedidoPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="mb-3 text-sm font-semibold text-slate-700">Entrega y pago</h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div>
+            <div id="campo-fecha">
               <Input
                 label="Fecha de entrega"
                 type="date"
                 value={fechaEntrega}
-                onChange={(e) => setFechaEntrega(e.target.value)}
-                danger={fechaPasada}
+                onChange={(e) => {
+                  setFechaEntrega(e.target.value);
+                  quitarErr("fecha");
+                }}
+                danger={fechaPasada || !!errCampos.fecha}
                 required
               />
+              {errCampos.fecha && <p className="mt-1 text-xs font-medium text-red-600">{errCampos.fecha}</p>}
               {fechaPasada && (
                 <p className="mt-1 text-xs font-medium text-red-600">
                   La fecha seleccionada ya pasó. Igual podrás crear el pedido.
@@ -683,8 +723,12 @@ export default function NuevoPedidoPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <section
+          id="campo-productos"
+          className={`rounded-xl border bg-white p-5 ${errCampos.productos ? "border-red-400 ring-2 ring-red-100" : "border-slate-200"}`}
+        >
           <h2 className="mb-3 text-sm font-semibold text-slate-700">Productos</h2>
+          {errCampos.productos && <p className="mb-2 text-sm font-medium text-red-600">{errCampos.productos}</p>}
           <div className="flex flex-col gap-3 md:flex-row md:items-end">
             <div ref={recuadroRef} className="flex-1 rounded-lg border border-blue-200 bg-blue-50 p-3">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
@@ -745,7 +789,8 @@ export default function NuevoPedidoPage() {
                 </div>
               )}
             </div>
-            <Select label="Talla" value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); }} className="md:col-span-2">
+            <div className="md:col-span-2">
+            <Select label="Talla" danger={!!errCampos.talla} value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); quitarErr("talla"); quitarErr("cantidad"); }}>
                 {requiereTalla ? (
                   <>
                     <option value="" disabled hidden>Elige talla</option>
@@ -774,6 +819,8 @@ export default function NuevoPedidoPage() {
                   </>
                 )}
             </Select>
+            {errCampos.talla && <p className="mt-1 text-xs font-medium text-red-600">{errCampos.talla}</p>}
+            </div>
             <div className="md:col-span-2">
               <label className="mb-1 flex h-5 cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-700">
                 <input
@@ -809,8 +856,9 @@ export default function NuevoPedidoPage() {
                 max={selTalla ? disponible : undefined}
                 value={selCantidad}
                 onChange={(e) => setSelCantidad(e.target.value)}
-                danger={cantidadExcede}
+                danger={cantidadExcede || !!errCampos.cantidad}
               />
+              {errCampos.cantidad && <p className="mt-1 text-xs font-medium text-red-600">{errCampos.cantidad}</p>}
               {selTalla && (
                 <p className={`mt-1 text-xs ${cantidadExcede ? "font-medium text-red-600" : "text-slate-400"}`}>
                   Disp: {disponible}
@@ -904,13 +952,20 @@ export default function NuevoPedidoPage() {
               </p>
               <p className="text-lg font-bold text-slate-800">Total: S/ {total.toFixed(2)}</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col items-end gap-2">
+              {errGuardar && (
+                <p className="max-w-md rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-right text-sm font-medium text-red-700">
+                  {errGuardar}
+                </p>
+              )}
+              <div className="flex gap-2">
               <Button variant="secondary" disabled={loading || subiendo} onClick={() => guardar(false)}>
                 Terminar después
               </Button>
               <Button disabled={loading || subiendo} onClick={() => guardar(true)}>
                 {subiendo ? "Subiendo comprobante..." : loading ? "Procesando..." : "Guardar Pedido"}
               </Button>
+              </div>
             </div>
           </div>
         </section>

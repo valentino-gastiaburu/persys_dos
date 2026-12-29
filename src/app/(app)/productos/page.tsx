@@ -1,5 +1,6 @@
 "use client";
 
+import { BuscadorImagen } from "@/components/BuscadorImagen";
 import { useEffect, useState, useCallback, useMemo, useRef, useImperativeHandle, forwardRef } from "react";
 import { api, useSesion } from "@/lib/api";
 import { Button, Input, Spinner, ErrorBanner, Select, Textarea, Modal, Badge, EmptyState } from "@/components/ui";
@@ -378,6 +379,7 @@ function ListaProductos({ onEditar }: { onEditar: (id: string) => void }) {
           className="max-w-sm"
         />
         <div className="flex flex-wrap items-center gap-2">
+          <BuscadorImagen productos={productos} onElegir={(p) => setSearch(p.imei)} />
           {modo === "stock" && (
             <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
               {(

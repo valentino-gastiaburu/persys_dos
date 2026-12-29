@@ -27,6 +27,7 @@ export async function GET() {
       .from("productos")
       .select("id, foto_url")
       .not("foto_url", "is", null)
+      .neq("estado", "eliminado")
       .range(desde, desde + 999);
     if (e) return Response.json({ error: e.message }, { status: 500 });
     productos.push(...((data ?? []) as { id: string; foto_url: string }[]));
