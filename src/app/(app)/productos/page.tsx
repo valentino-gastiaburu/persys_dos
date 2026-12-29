@@ -1205,6 +1205,7 @@ function FormEditarProducto({
     };
   });
   const [dni, setDni] = useState("");
+  const [errDni, setErrDni] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [ok, setOk] = useState(false);
@@ -1240,7 +1241,8 @@ function FormEditarProducto({
       return;
     }
     if (imeiCambio && !dni.trim()) {
-      setError("Escribe tu DNI para confirmar el cambio de IMEI.");
+      setErrDni(true);
+      document.getElementById("campo-dni-imei")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     setLoading(true);
@@ -1315,25 +1317,41 @@ function FormEditarProducto({
       </div>
 
       <Input label="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} required />
-      <div className="flex items-end gap-2">
+      <div>
         <Input
           label="IMEI"
           value={imei}
           onChange={(e) => {
             setImei(e.target.value);
             setOk(false);
+            setErrDni(false);
           }}
           required
-          className="flex-1"
         />
         {imeiCambio && (
-          <Input
-            label="DNI de confirmación"
-            value={dni}
-            onChange={(e) => setDni(e.target.value)}
-            placeholder="Escribe tu DNI"
-            className="flex-1"
-          />
+          <div
+            id="campo-dni-imei"
+            className={`mt-2 rounded-lg border px-3 py-3 ${
+              errDni ? "border-red-400 bg-red-50" : "border-amber-300 bg-amber-50"
+            }`}
+          >
+            <p className="mb-2 text-sm text-slate-700">
+              Vas a cambiar el IMEI de <strong>{producto.imei}</strong> a <strong>{imei.trim() || "(vacío)"}</strong>. Para
+              confirmarlo escribe tu DNI:
+            </p>
+            <Input
+              label="Tu DNI (confirmación)"
+              value={dni}
+              onChange={(e) => {
+                setDni(e.target.value);
+                setErrDni(false);
+              }}
+              placeholder="Escribe tu DNI"
+              danger={errDni}
+              inputMode="numeric"
+            />
+            {errDni && <p className="mt-1 text-xs font-medium text-red-600">Falta tu DNI para confirmar el cambio de IMEI.</p>}
+          </div>
         )}
       </div>
 
