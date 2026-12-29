@@ -4,7 +4,8 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { Button, Badge, Spinner, ErrorBanner } from "@/components/ui";
+import { Button, Badge, Spinner, ErrorBanner, Modal } from "@/components/ui";
+import { driveImageUrl } from "@/lib/utils";
 import QrScanner from "qr-scanner";
 
 const ESTADO_BADGE: Record<string, string> = {
@@ -18,7 +19,12 @@ type Item = {
   detalle_id: string;
   imei: string;
   nombre: string;
-  es_dropship: boolean;
+  es_dropship: boolean; // Gamarra que se envía directo (sin escaneo)
+  es_gamarra?: boolean;
+  gamarra_modo?: "directo" | "alistar" | null;
+  pendiente_modo?: boolean; // Gamarra aún sin decidir (directo / alistar)
+  stock_almacen?: number;
+  foto_url?: string | null;
   talla: string | null;
   talla_stock: string | null;
   talla_stock_nombre: string | null;
@@ -78,12 +84,34 @@ type Pendiente = {
   talla_id: string | null;
 };
 
+// Foto del producto pedido (tocarla la agranda). Sin foto: recuadro vacío del mismo tamaño.
+function FotoProducto({ item, onAbrir }: { item: Item; onAbrir: (i: Item) => void }) {
+  return (
+    <span className="mb-2 block h-28 w-24 overflow-hidden rounded-lg bg-slate-100">
+      {item.foto_url ? (
+        <button type="button" onClick={() => onAbrir(item)} title="Ver foto" className="block h-full w-full">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={driveImageUrl(item.foto_url, 300) ?? item.foto_url}
+            alt={item.nombre}
+            loading="lazy"
+            className="h-full w-full object-cover object-top"
+          />
+        </button>
+      ) : (
+        <span className="flex h-full w-full items-center justify-center text-xs text-slate-400">Sin foto</span>
+      )}
+    </span>
+  );
+}
+
 export default function ViajeDetalle() {
   const params = useParams<{ id: string }>();
   const id = params.id;
 
   const [viaje, setViaje] = useState<Viaje | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const [fotoGrande, setFotoGrande] = useState<Item | null>(null);
   const [alistados, setAlistados] = useState<Alistado[]>([]);
   const [clienteNombre, setClienteNombre] = useState<string | null>(null);
   const [pedidoCodigo, setPedidoCodigo] = useState<string | null>(null);
@@ -377,6 +405,16 @@ export default function ViajeDetalle() {
     cargar();
   }
 
+  async function elegirModoGamarra(detalleId: string, modo: "directo" | "alistar") {
+    setMsg(null);
+    const { error: err } = await api(`/api/viajes/${id}/gamarra-modo`, {
+      method: "POST",
+      body: JSON.stringify({ detalle_id: detalleId, modo }),
+    });
+    if (err) setMsg({ tipo: "err", texto: err });
+    else await cargar();
+  }
+
   async function cambiarEstado(nuevo: string) {
     setMsg(null);
     const { error: err } = await api(`/api/viajes/${id}`, {
@@ -393,12 +431,14 @@ export default function ViajeDetalle() {
   if (loading) return <Spinner />;
   if (!viaje) return <ErrorBanner message={error ?? "Viaje no encontrado"} />;
 
-  const totalUnidades = items.reduce((a, i) => a + i.cantidad, 0);
-  const totalAlistadas = items.reduce((a, i) => a + i.alistados, 0) + pendientes.length;
-  // Las líneas dropship no requieren escaneo (no hay producto físico): no cuentan como incompletas.
-  const incompleto = items.some(
+  // Las líneas Gamarra "envío directo" no requieren escaneo y no cuentan en el total.
+  // Las Gamarra sin decidir bloquean hasta que almacén elija "directo" o "alistar".
+  const aEscanear = items.filter((i) => !i.es_dropship);
+  const totalUnidades = aEscanear.reduce((a, i) => a + i.cantidad, 0);
+  const totalAlistadas = aEscanear.reduce((a, i) => a + i.alistados, 0) + pendientes.length;
+  const incompleto = aEscanear.some(
     (i) =>
-      !i.es_dropship &&
+      i.pendiente_modo ||
       i.alistados + pendientes.filter((p) => p.detalle_id === i.detalle_id).length < i.cantidad
   );
   const activo = viaje.estado === "programado" || viaje.estado === "alistado";
@@ -938,10 +978,37 @@ export default function ViajeDetalle() {
             </thead>
             <tbody>
               {items.map((item) => {
+                if (item.pendiente_modo) {
+                  return (
+                    <tr key={item.detalle_id} className="border-b border-slate-200 bg-amber-50 last:border-b-0">
+                      <td className="border-r border-slate-200 px-3 py-2 align-middle font-mono text-xs text-slate-500">
+                        <FotoProducto item={item} onAbrir={setFotoGrande} />
+                        {item.imei ?? "—"}
+                      </td>
+                      <td colSpan={5} className="px-3 py-3 align-middle">
+                        <p className="mb-2 text-sm font-semibold text-amber-800">
+                          Producto Gamarra ({item.cantidad} u.{item.talla_stock_nombre ? ` · talla ${item.talla_stock_nombre}` : ""}): ¿cómo sale?
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => elegirModoGamarra(item.detalle_id, "directo")}>
+                            Se envía directo desde Gamarra
+                          </Button>
+                          <Button size="sm" onClick={() => elegirModoGamarra(item.detalle_id, "alistar")}>
+                            Alistar (lo tengo en almacén)
+                          </Button>
+                        </div>
+                        <p className="mt-2 text-xs text-slate-500">
+                          En almacén hay {item.stock_almacen} unidad(es) de este producto y talla.
+                        </p>
+                      </td>
+                    </tr>
+                  );
+                }
                 if (item.es_dropship) {
                   return (
                     <tr key={item.detalle_id} className="border-b border-slate-200 bg-cyan-50 last:border-b-0">
                       <td className="border-r border-b border-slate-200 px-3 py-2 font-mono text-xs text-slate-500 align-middle">
+                        <FotoProducto item={item} onAbrir={setFotoGrande} />
                         {item.imei ?? "—"}
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2 align-middle">
@@ -955,8 +1022,17 @@ export default function ViajeDetalle() {
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2.5 align-middle">
                         <span className="inline-flex items-center gap-1 rounded-full bg-cyan-100 px-2 py-0.5 text-xs font-semibold text-cyan-700">
-                          Dropship · sin escaneo
+                          Directo desde Gamarra · sin escaneo
                         </span>
+                        {viaje.estado === "programado" && (
+                          <button
+                            type="button"
+                            onClick={() => elegirModoGamarra(item.detalle_id, "alistar")}
+                            className="ml-2 text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            Mejor alistar
+                          </button>
+                        )}
                       </td>
                       <td className="px-3 py-2 align-middle">
                         <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">
@@ -1003,6 +1079,21 @@ export default function ViajeDetalle() {
                           rowSpan={rowSpan}
                           className="border-r border-b border-slate-200 px-3 py-2 font-mono text-xs text-slate-500 align-middle"
                         >
+                          <FotoProducto item={item} onAbrir={setFotoGrande} />
+                          {item.es_gamarra && (
+                            <span className="mb-1 block">
+                              <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-700">Gamarra</span>
+                              {viaje.estado === "programado" && item.alistados === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => elegirModoGamarra(item.detalle_id, "directo")}
+                                  className="ml-1 text-[10px] font-medium text-blue-600 hover:underline"
+                                >
+                                  Enviar directo
+                                </button>
+                              )}
+                            </span>
+                          )}
                           <span className={item.estado === "oculto" ? "line-through" : ""}>
                             {item.imei ?? "—"}
                           </span>
@@ -1167,6 +1258,20 @@ export default function ViajeDetalle() {
           )}
         </div>
       )}
+
+      <Modal open={fotoGrande !== null} onClose={() => setFotoGrande(null)} title={fotoGrande?.nombre ?? "Foto"}>
+        {fotoGrande?.foto_url && (
+          <div className="space-y-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={driveImageUrl(fotoGrande.foto_url, 1200) ?? fotoGrande.foto_url}
+              alt={fotoGrande.nombre}
+              className="mx-auto max-h-[70vh] rounded-lg object-contain"
+            />
+            <p className="text-center font-mono text-xs text-slate-500">{fotoGrande.imei}</p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

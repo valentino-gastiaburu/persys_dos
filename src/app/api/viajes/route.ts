@@ -11,7 +11,7 @@ import {
   registrarHistorialPedido,
   getDetallesActivos,
 } from "@/lib/pedidos";
-import { validarStockLineas } from "@/lib/productos";
+import { validarStockLineas, stockAlmacenPorLinea } from "@/lib/productos";
 import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
 
 // POST /api/viajes — crea un viaje extra sobre un pedido.
@@ -367,8 +367,40 @@ export async function GET(request: NextRequest) {
   if (fecha) query = query.eq("fecha", fecha);
   if (estado) query = query.eq("estado", estado);
 
-  const { data, error: err } = await query.limit(200);
+  const { data: dataTodos, error: err } = await query.limit(200);
   if (err) return Response.json({ error: "Error de base de datos" }, { status: 500 });
+
+  // La encargada de almacén no ve los viajes solo-Gamarra sin nada en almacén (sin stock de
+  // esos productos/tallas, sin decisión previa ni unidades alistadas): no pasan por ella.
+  let data = dataTodos;
+  if (user.rol === "almacen" && (dataTodos ?? []).length > 0) {
+    const viajeIds = (dataTodos ?? []).map((v: any) => v.id);
+    const { data: lineas } = await supabase
+      .from("detalles_pedido")
+      .select("id, viaje_id, estado, producto_id, talla_stock, talla_vendida, gamarra_modo, productos(es_dropship)")
+      .in("viaje_id", viajeIds);
+    const { data: vpus } = await supabase
+      .from("viaje_producto_unicos")
+      .select("detalle_pedido_id")
+      .in("viaje_id", viajeIds);
+    const alist: Record<string, number> = {};
+    for (const x of vpus ?? []) alist[x.detalle_pedido_id] = (alist[x.detalle_pedido_id] ?? 0) + 1;
+    const stock = await stockAlmacenPorLinea(
+      (lineas ?? [])
+        .filter((l: any) => l.estado !== "oculto" && l.productos?.es_dropship === true)
+        .map((l: any) => ({ id: l.id, producto_id: l.producto_id, talla_stock: l.talla_stock, talla_vendida: l.talla_vendida }))
+    );
+    const conAlgoDeAlmacen = new Set<string>();
+    for (const l of lineas ?? []) {
+      if (!l.viaje_id || l.estado === "oculto") continue;
+      const esGamarra = (l.productos as any)?.es_dropship === true;
+      if (!esGamarra || l.gamarra_modo || (alist[l.id] ?? 0) > 0 || (stock[l.id] ?? 0) > 0) {
+        conAlgoDeAlmacen.add(l.viaje_id);
+      }
+    }
+    const conLineas = new Set((lineas ?? []).filter((l: any) => l.estado !== "oculto").map((l: any) => l.viaje_id));
+    data = (dataTodos ?? []).filter((v: any) => !conLineas.has(v.id) || conAlgoDeAlmacen.has(v.id));
+  }
 
   // Contar unidades alistadas por viaje + unidades pendientes de retorno
   const ids = (data ?? []).map((v: any) => v.id);

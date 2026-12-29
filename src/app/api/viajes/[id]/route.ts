@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { registrarHistorialPedido, syncEstadoPedidoPorViajes, recalcularTotalViaje, sincronizarTotalesPedido, recalcularEstadoViaje } from "@/lib/pedidos";
 import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
+import { stockAlmacenPorLinea } from "@/lib/productos";
 
 // GET /api/viajes/[id] — detalle del viaje: productos a alistar + alistados
 export async function GET(
@@ -32,8 +33,8 @@ export async function GET(
   const { data: detalles } = await supabase
     .from("detalles_pedido")
     .select(`
-      id, producto_id, talla_stock, talla_vendida, cantidad, precio_unitario, subtotal, es_extra_motorizado, entalle, estado, genero,
-      productos(imei, nombre, es_dropship), tallas!detalles_pedido_talla_vendida_fkey(nombre),
+      id, producto_id, talla_stock, talla_vendida, cantidad, precio_unitario, subtotal, es_extra_motorizado, entalle, estado, genero, gamarra_modo,
+      productos(imei, nombre, es_dropship, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre),
       tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)
     `)
     .eq("viaje_id", id)
@@ -60,15 +61,37 @@ export async function GET(
     porDetalle[key].push(a);
   }
 
+  // Productos Gamarra: la encargada de almacén decide por línea si "se envía directo desde
+  // Gamarra" (sin escaneo) o si se "alista" desde el stock de almacén.
+  const stockAlmacen = await stockAlmacenPorLinea(
+    (detalles ?? [])
+      .filter((d: any) => d.productos?.es_dropship === true)
+      .map((d: any) => ({ id: d.id, producto_id: d.producto_id, talla_stock: d.talla_stock, talla_vendida: d.talla_vendida }))
+  );
+
   const items = (detalles ?? []).map((d: any) => {
     const lista = porDetalle[d.id] ?? [];
     const falta = Number(d.cantidad) - lista.length;
+    const esGamarra = d.productos?.es_dropship === true;
+    // Solo hay que decidir si en almacén HAY unidades de ese producto y talla. Sin stock
+    // no hay nada que alistar: sale directo desde Gamarra sin preguntar. Los viajes ya
+    // alistados/enviados no se bloquean (se tratan como directo, o alistar si tienen unidades).
+    const hayStock = (stockAlmacen[d.id] ?? 0) > 0;
+    const modo: "directo" | "alistar" | null = !esGamarra
+      ? null
+      : d.gamarra_modo ??
+        (lista.length > 0 ? "alistar" : hayStock && viaje.estado === "programado" ? null : "directo");
     return {
       detalle_id: d.id,
       producto_id: d.producto_id,
       imei: d.productos?.imei,
       nombre: d.productos?.nombre,
-      es_dropship: d.productos?.es_dropship === true,
+      es_dropship: esGamarra && modo === "directo",
+      es_gamarra: esGamarra,
+      gamarra_modo: modo,
+      pendiente_modo: esGamarra && modo === null,
+      stock_almacen: esGamarra ? stockAlmacen[d.id] ?? 0 : 0,
+      foto_url: d.productos?.foto_url ?? null,
       talla: d.tallas?.nombre ?? null,
       talla_id: d.talla_vendida,
       talla_stock: d.talla_stock ?? null,
@@ -88,6 +111,21 @@ export async function GET(
       devuelto: d.estado === "devuelto",
     };
   });
+
+  // Viaje solo de Gamarra y sin nada en almacén (ni decisión previa ni unidades): no
+  // pasa por almacén, la encargada no lo ve.
+  const sinNadaEnAlmacen = (detalles ?? [])
+    .filter((d: any) => d.estado !== "oculto")
+    .every(
+      (d: any) =>
+        d.productos?.es_dropship === true &&
+        !d.gamarra_modo &&
+        (porDetalle[d.id]?.length ?? 0) === 0 &&
+        (stockAlmacen[d.id] ?? 0) === 0
+    );
+  if (user.rol === "almacen" && (detalles ?? []).some((d: any) => d.estado !== "oculto") && sinNadaEnAlmacen) {
+    return Response.json({ error: "Viaje no encontrado" }, { status: 404 });
+  }
 
   const retrasado = esRetrasado(viaje.estado, viaje.fecha, await obtenerFechaHoyLima());
 
@@ -282,7 +320,7 @@ export async function PATCH(
     if (nuevoEstado === "alistado") {
       const { data: detalles } = await supabase
         .from("detalles_pedido")
-        .select("id, cantidad, productos!inner(es_dropship)")
+        .select("id, producto_id, talla_stock, talla_vendida, cantidad, gamarra_modo, productos!inner(es_dropship)")
         .eq("viaje_id", id)
         .not("estado", "eq", "oculto");
       const { data: alistados } = await supabase
@@ -291,11 +329,32 @@ export async function PATCH(
         .eq("viaje_id", id);
       const contador: Record<string, number> = {};
       for (const a of alistados ?? []) contador[a.detalle_pedido_id] = (contador[a.detalle_pedido_id] ?? 0) + 1;
-      // Las líneas dropship no necesitan VPUs (se compran al proveedor al vender).
+      // Líneas Gamarra: "directo" no necesita VPUs; "alistar" sí; si hay stock en almacén y
+      // no se decidió, bloquea. Sin stock en almacén se envía directo sin preguntar.
+      const stockLineas = await stockAlmacenPorLinea(
+        (detalles ?? [])
+          .filter((d) => (d.productos as any)?.es_dropship === true)
+          .map((d: any) => ({ id: d.id, producto_id: d.producto_id, talla_stock: d.talla_stock, talla_vendida: d.talla_vendida }))
+      );
+      let sinDecidir = false;
       const incompleto = (detalles ?? []).some((d) => {
-        const esDrop = (d.productos as any)?.es_dropship === true;
-        return !esDrop && (contador[d.id] ?? 0) < Number(d.cantidad);
+        const esGamarra = (d.productos as any)?.es_dropship === true;
+        if (!esGamarra) return (contador[d.id] ?? 0) < Number(d.cantidad);
+        const modo =
+          (d as any).gamarra_modo ??
+          ((contador[d.id] ?? 0) > 0 ? "alistar" : (stockLineas[d.id] ?? 0) > 0 ? null : "directo");
+        if (modo === null) {
+          sinDecidir = true;
+          return false;
+        }
+        return modo === "alistar" && (contador[d.id] ?? 0) < Number(d.cantidad);
       });
+      if (sinDecidir) {
+        return Response.json(
+          { error: "Indica para cada producto Gamarra si se envía directo desde Gamarra o se alista" },
+          { status: 400 }
+        );
+      }
       if (incompleto) {
         return Response.json({ error: "Faltan unidades por alistar antes de marcar el viaje como alistado" }, { status: 400 });
       }

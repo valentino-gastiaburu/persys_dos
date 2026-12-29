@@ -416,3 +416,27 @@ export async function validarStockLineas(
 
   return { conflictos, stockVentas };
 }
+
+// Unidades físicas en almacén (en_almacen) por línea Gamarra, para ayudar a decidir si se
+// alista desde almacén o se envía directo desde Gamarra. Devuelve detalle_id → cantidad.
+export async function stockAlmacenPorLinea(
+  lineas: { id: string; producto_id: string; talla_stock: string | null; talla_vendida: string | null }[]
+): Promise<Record<string, number>> {
+  const resultado: Record<string, number> = {};
+  if (lineas.length === 0) return resultado;
+  const { data } = await getSupabase()
+    .from("productos_unicos")
+    .select("producto_id, talla_id")
+    .eq("estado", "en_almacen")
+    .in("producto_id", [...new Set(lineas.map((l) => l.producto_id))]);
+  const conteo: Record<string, number> = {};
+  for (const u of data ?? []) {
+    const k = `${(u as any).producto_id}|${(u as any).talla_id}`;
+    conteo[k] = (conteo[k] ?? 0) + 1;
+  }
+  for (const l of lineas) {
+    const talla = l.talla_stock ?? l.talla_vendida;
+    resultado[l.id] = talla ? conteo[`${l.producto_id}|${talla}`] ?? 0 : 0;
+  }
+  return resultado;
+}

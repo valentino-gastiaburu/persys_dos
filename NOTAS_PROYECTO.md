@@ -1102,3 +1102,9 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - Tabla `producto_huellas` (migración `supabase/25_producto_huellas.sql`, **hay que correrla a mano en el SQL Editor**). ~8 KB por producto.
 - `/api/huellas` (GET huellas + pendientes, PUT guardar) y `/api/imagen?url=` (proxy de fotos de Drive; solo ids de Drive).
 - Productos nuevos/foto cambiada: aparecen como "pendientes" y se indexan con el botón "Indexar ahora" del modal.
+
+## Gamarra en viajes: directo vs alistar (29/dic/2026)
+
+- Columna nueva `detalles_pedido.gamarra_modo` (migración `26_gamarra_modo.sql`, correr a mano en el SQL Editor ANTES de publicar: la API de viajes la selecciona).
+- Endpoint `POST /api/viajes/[id]/gamarra-modo`; lógica en `api/viajes/[id]/route.ts` (items: `es_gamarra`, `gamarra_modo`, `pendiente_modo`, `stock_almacen`) y UI en `ViajeDetalle.tsx`. Detalle en DOCUMENTO_FUNCIONAL.md.
+- Escáner de fotos parecidas al subir foto de producto (`FotoUpload`, umbrales 86% / 95%).

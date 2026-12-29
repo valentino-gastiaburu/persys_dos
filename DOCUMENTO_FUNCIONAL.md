@@ -434,3 +434,13 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 - El stock de un Gamarra solo sube si se agrega a mano en una **tanda** o si vuelve en un **viaje de retorno**.
 - Las líneas Gamarra siguen sin exigir escaneo para alistar el viaje.
 - El IMEI **no es la clave** del producto (la clave es un id interno): se puede editar.
+
+## Productos Gamarra dentro de un viaje (decisión de almacén)
+
+- **Solo si en almacén HAY unidades** (`en_almacen`) de ese producto y talla, la encargada de almacén decide por línea:
+  - **"Se envía directo desde Gamarra"**: sin escaneo; la línea cuenta como completa y no entra en el total "Alistadas".
+  - **"Alistar (lo tengo en almacén)"**: se escanea una unidad real como cualquier producto (típico cuando una devolución dejó stock Gamarra en almacén).
+- **Si no hay stock en almacén** de esa línea: sale directo desde Gamarra sin preguntar. Un viaje que solo tiene líneas así (sin decisión previa ni unidades alistadas) **no se muestra a la encargada de almacén** (rol `almacen`); admin/controller/vendedoras lo siguen viendo. Los viajes mixtos sí se muestran.
+- Mientras una línea con stock esté **sin decidir**, el viaje no se puede marcar como alistado. Solo se decide/cambia con el viaje `programado`; no se puede pasar a "directo" si ya hay unidades alistadas.
+- Se guarda en `detalles_pedido.gamarra_modo` (`directo` | `alistar` | NULL), migración `supabase/26_gamarra_modo.sql`. Viajes ya alistados/enviados con NULL se tratan como directo (o alistar si tienen unidades).
+- Editar las líneas de un viaje (reemplazo total) reinicia la decisión.

@@ -6,6 +6,7 @@ import { api, useSesion } from "@/lib/api";
 import { Button, Input, Spinner, ErrorBanner, Select, Textarea, Modal, Badge, EmptyState } from "@/components/ui";
 import { TIPO_TALLA_TIPOS, TIPO_TALLA_LABEL, codigoProducto } from "@/lib/productos";
 import { driveImageUrl } from "@/lib/utils";
+import { huellaDeImagen, similitud } from "@/lib/huellas";
 
 type Producto = {
   id: string;
@@ -175,6 +176,12 @@ function crearUuid(): string {
   return `${h()}${h()}-${h()}-4${h().slice(1)}-${"89ab".charAt(Math.floor(Math.random() * 4))}${h().slice(1)}-${h()}${h()}${h()}`;
 }
 
+// Parecido (similitud coseno de CLIP). Se calibró con el catálogo: dos fotos al azar
+// rondan 72% y rara vez pasan de 85%; la misma prenda en otro color da 93-98%.
+const UMBRAL_PARECIDO = 0.86;
+const UMBRAL_REPETIDO = 0.95;
+type SimilarFoto = { id: string; imei: string; nombre: string; foto_url: string | null; sim: number };
+
 type FotoUploadHandle = {
   // Guarda en Drive el archivo pendiente (si lo hay) y devuelve la URL final.
   // Sin archivo pendiente devuelve { ok: true, url: valor actual }. Si la subida
@@ -188,8 +195,12 @@ const FotoUpload = forwardRef<FotoUploadHandle, {
   imei: string;
   codigo?: string;
   label?: string;
-}>(function FotoUpload({ valor, onChange, imei, codigo, label = "Foto" }, ref) {
+  excluirId?: string; // al editar: el propio producto no cuenta como "parecido"
+}>(function FotoUpload({ valor, onChange, imei, codigo, label = "Foto", excluirId }, ref) {
   const [subiendo, setSubiendo] = useState(false);
+  const [similares, setSimilares] = useState<SimilarFoto[]>([]);
+  const [analizando, setAnalizando] = useState<string | null>(null);
+  const analisisId = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const filePendiente = useRef<File | null>(null);
   const [previewLocal, setPreviewLocal] = useState<string | null>(null);
@@ -232,11 +243,44 @@ const FotoUpload = forwardRef<FotoUploadHandle, {
     [valor, onChange, imei, codigo, previewLocal]
   );
 
+  // Antes de subirla a Drive: compara la foto con las ya registradas (huella CLIP, en el
+  // navegador) y muestra las 3 más parecidas, para evitar productos repetidos.
+  async function buscarParecidas(f: File) {
+    const mio = ++analisisId.current;
+    setSimilares([]);
+    setAnalizando("Revisando si la foto ya existe…");
+    try {
+      const v = await huellaDeImagen(f, (pct) => {
+        if (mio === analisisId.current) setAnalizando(`Revisando si la foto ya existe… (preparando buscador ${pct}%)`);
+      });
+      const [h, pr] = await Promise.all([
+        api<{ huellas: { producto_id: string; vector: number[] }[] }>("/api/huellas"),
+        api<{ productos: { id: string; imei: string; nombre: string; foto_url?: string | null; estado?: string }[] }>("/api/productos"),
+      ]);
+      if (mio !== analisisId.current) return;
+      const porId = new Map((pr.data?.productos ?? []).map((x) => [x.id, x]));
+      const lista: SimilarFoto[] = [];
+      for (const x of h.data?.huellas ?? []) {
+        const prod = porId.get(x.producto_id);
+        if (!prod || prod.estado === "eliminado" || x.producto_id === excluirId) continue;
+        const sim = similitud(v, x.vector);
+        if (sim >= UMBRAL_PARECIDO) lista.push({ id: prod.id, imei: prod.imei, nombre: prod.nombre, foto_url: prod.foto_url ?? null, sim });
+      }
+      lista.sort((a, b) => b.sim - a.sim);
+      setSimilares(lista.slice(0, 3));
+    } catch {
+      // Si el buscador no carga, no se bloquea la subida de la foto.
+    } finally {
+      if (mio === analisisId.current) setAnalizando(null);
+    }
+  }
+
   function elegir(f: File) {
     setError(null);
     if (previewLocal) URL.revokeObjectURL(previewLocal);
     filePendiente.current = f;
     setPreviewLocal(URL.createObjectURL(f));
+    void buscarParecidas(f);
   }
 
   function quitar() {
@@ -244,6 +288,9 @@ const FotoUpload = forwardRef<FotoUploadHandle, {
       filePendiente.current = null;
       if (previewLocal) URL.revokeObjectURL(previewLocal);
       setPreviewLocal(null);
+      analisisId.current++;
+      setSimilares([]);
+      setAnalizando(null);
       return;
     }
     onChange(null);
@@ -282,13 +329,54 @@ const FotoUpload = forwardRef<FotoUploadHandle, {
         )}
       </div>
       {mostrar && (
-        <div className="mt-2">
+        <div className="mt-2 flex items-start gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={mostrar}
             alt="Foto del producto"
-            className="h-40 w-32 rounded-lg border border-slate-200 object-cover"
+            className="h-40 w-32 shrink-0 rounded-lg border border-slate-200 object-cover"
           />
+          {(analizando || similares.length > 0) && (
+            <div className="min-w-0 flex-1">
+              {analizando && <p className="text-xs text-blue-600">{analizando}</p>}
+              {similares.length > 0 && (
+                <>
+                  <p className={`mb-1 text-xs font-medium ${similares[0].sim >= UMBRAL_REPETIDO ? "text-red-600" : "text-slate-500"}`}>
+                    {similares[0].sim >= UMBRAL_REPETIDO
+                      ? "¿Seguro que el producto no está ya subido? Esta foto se parece mucho a:"
+                      : "La foto es similar a estos productos:"}
+                  </p>
+                  <div className="flex gap-2">
+                    {similares.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`w-20 overflow-hidden rounded-lg border bg-white ${
+                          m.sim >= UMBRAL_REPETIDO ? "border-red-300" : "border-slate-200"
+                        }`}
+                      >
+                        <div className="h-24 bg-slate-100">
+                          {m.foto_url && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={driveImageUrl(m.foto_url, 200) ?? m.foto_url}
+                              alt={m.nombre}
+                              className="h-full w-full object-cover object-top"
+                            />
+                          )}
+                        </div>
+                        <div className="p-1">
+                          <p className="truncate font-mono text-[10px] text-slate-600" title={m.nombre}>{m.imei}</p>
+                          <p className={`text-[10px] font-semibold ${m.sim >= UMBRAL_REPETIDO ? "text-red-600" : "text-slate-500"}`}>
+                            Coincidencia {Math.round(m.sim * 100)}%
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
       {previewLocal && !subiendo && (
@@ -698,6 +786,10 @@ function TablaTipo({
   );
 }
 
+// IMEI típico: 3-4 dígitos + letras (0030OS, 2015AM); algunos combinan dos con "/".
+const FORMATO_IMEI = /^\d{3,4}[A-Za-z]{1,5}(\/\d{3,4}[A-Za-z]{1,5})*$/;
+type Aviso = { textos: string[]; volteado: boolean; parece20: boolean };
+
 // ─── Crear ─────────────────────────────────────────────────────
 
 function CrearProducto({ onCreado }: { onCreado: () => void }) {
@@ -724,6 +816,7 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
   const codigo = useMemo(() => codigoProducto(idNuevo), [idNuevo]);
 
   const fotoRef = useRef<FotoUploadHandle>(null);
+  const [aviso, setAviso] = useState<Aviso | null>(null);
 
   useEffect(() => {
     api<{ tallas: Talla[] }>("/api/tallas").then((r) => setTallasSistema(r.data?.tallas ?? []));
@@ -743,13 +836,62 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
     C: "números pequeños",
   };
 
-  async function guardar() {
+  // Revisa el formato típico (IMEI = números + letras, nombre = descripción, precio ≈ 99)
+  // y devuelve avisos para confirmar antes de guardar.
+  function revisar(esGamarra: boolean): Aviso | null {
+    const textos: string[] = [];
+    const i = imei.trim();
+    const n = nombre.trim();
+    const p = Number(precio || 0);
+    const imeiOk = FORMATO_IMEI.test(i);
+    const nombreEsCodigo = FORMATO_IMEI.test(n);
+    const volteado = !imeiOk && nombreEsCodigo;
+    if (volteado) {
+      textos.push(
+        `Parece que pusiste el IMEI y el nombre al revés: «${i}» está como IMEI y «${n}» como nombre. Los IMEIs suelen ser números seguidos de letras (ej: 0030OS, 0050RB, 2015AM) y el nombre una descripción (ej: VESTIDO ROJO CON BLANCO).`
+      );
+    } else {
+      if (!imeiOk)
+        textos.push(
+          `Escribiste «${i}» como IMEI. Los IMEIs suelen ser números seguidos de letras, por ejemplo 0030OS, 0050RB o 2015AM. ¿Seguro que el IMEI es correcto?`
+        );
+      if (nombreEsCodigo)
+        textos.push(
+          `Escribiste «${n}» como nombre, pero parece un código. Los nombres suelen ser descripciones, por ejemplo VESTIDO LETICIA JEAN OSCURO. ¿Seguro que el nombre es correcto?`
+        );
+    }
+    if (!esGamarra && (p < 85 || p > 120))
+      textos.push(
+        `Pusiste S/ ${p.toFixed(2)} de precio. Los precios suelen estar cerca de S/ 99 (por ejemplo 89, 99 o 109). ¿Seguro que el precio es correcto?`
+      );
+    const parece20 = /^20\d{2}/.test(i);
+    if (!esGamarra && parece20)
+      textos.push(
+        `Elegiste ${tipoTalla ? `Talla ${tipoTalla}` : "tallas normales"} para ${i}. Los códigos que empiezan con 20 suelen ser de tipo GAMARRA. ¿Seguro que no es un producto GAMARRA?`
+      );
+    return textos.length ? { textos, volteado, parece20: !esGamarra && parece20 } : null;
+  }
+
+  async function guardar(opts?: { omitir?: boolean; comoGamarra?: boolean }) {
     setError(null);
     setCreado(null);
-    if (!gamarra && !tipoTalla) {
+    const esGamarra = opts?.comoGamarra ?? gamarra;
+    if (!esGamarra && !tipoTalla) {
       setError("Selecciona el tipo de producto.");
       return;
     }
+    if (!opts?.omitir) {
+      const a = revisar(esGamarra);
+      if (a) {
+        setAviso(a);
+        return;
+      }
+    }
+    if (opts?.comoGamarra) {
+      setGamarra(true);
+      setSeleccion({ A: false, B: false, C: false });
+    }
+    setAviso(null);
     setLoading(true);
     const resFoto = await fotoRef.current?.subirAhora();
     if (!resFoto?.ok) {
@@ -763,10 +905,10 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
         id: idNuevo,
         imei,
         nombre,
-        tipo_talla: gamarra ? "ABC" : tipoTalla,
+        tipo_talla: esGamarra ? "ABC" : tipoTalla,
         precio_referencial: Number(precio || 0),
         foto_url: urlFoto?.trim() || null,
-        es_dropship: gamarra,
+        es_dropship: esGamarra,
       }),
     });
     setLoading(false);
@@ -777,7 +919,7 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
     const p = data?.producto;
     setCreado(
       p
-        ? `${p.nombre} creado${gamarra ? " como producto Gamarra (todas las tallas)" : ""} con 0 unidades en todas sus tallas.`
+        ? `${p.nombre} creado${esGamarra ? " como producto Gamarra (todas las tallas)" : ""} con 0 unidades en todas sus tallas.`
         : "Producto creado."
     );
     setImei("");
@@ -799,8 +941,8 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
   return (
     <div className="max-w-xl">
       <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-        <Input label="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} required />
-        <Input label="IMEI" value={imei} onChange={(e) => setImei(e.target.value)} required />
+        <Input label="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="EJ: VESTIDO LETICIA JEAN OSCURO" required />
+        <Input label="IMEI" value={imei} onChange={(e) => setImei(e.target.value)} placeholder="EJ: 0030OS" required />
 
         <div>
           <span className="mb-1 block font-medium text-slate-700">Tipo de producto</span>
@@ -872,11 +1014,50 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
           <Button variant="secondary" onClick={onCreado}>
             Ver lista
           </Button>
-          <Button onClick={guardar} disabled={loading}>
+          <Button onClick={() => guardar()} disabled={loading}>
             {loading ? "Guardando..." : "Crear producto"}
           </Button>
         </div>
       </div>
+
+      <Modal open={aviso !== null} onClose={() => setAviso(null)} title="Revisa antes de guardar">
+        {aviso && (
+          <div className="space-y-4">
+            <ul className="space-y-2">
+              {aviso.textos.map((t, k) => (
+                <li key={k} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {t}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={() => setAviso(null)}>
+                Corregir
+              </Button>
+              {aviso.volteado && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setImei(nombre.trim());
+                    setNombre(imei.trim());
+                    setAviso(null);
+                  }}
+                >
+                  Intercambiar IMEI y nombre
+                </Button>
+              )}
+              {aviso.parece20 && (
+                <Button onClick={() => guardar({ omitir: true, comoGamarra: true })}>
+                  Cambiar a tipo GAMARRA y guardar
+                </Button>
+              )}
+              <Button variant={aviso.parece20 ? "secondary" : "primary"} onClick={() => guardar({ omitir: true })}>
+                Guardar de todos modos
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -1194,7 +1375,7 @@ function FormEditarProducto({
         onChange={(e) => setPrecio(e.target.value)}
       />
 
-      <FotoUpload ref={fotoRef} valor={fotoUrl || null} onChange={setFotoUrl} imei={imei} codigo={codigoProducto(producto.id)} />
+      <FotoUpload ref={fotoRef} valor={fotoUrl || null} onChange={setFotoUrl} imei={imei} codigo={codigoProducto(producto.id)} excluirId={producto.id} />
 
       {producto.es_dropship && (
         <>
