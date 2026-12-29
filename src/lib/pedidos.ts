@@ -83,6 +83,16 @@ const VIAJE_RANK: Record<string, number> = {
 
 export async function syncEstadoPedidoPorViajes(pedidoId: string): Promise<string> {
   const supabase = getSupabase();
+
+  // "devuelto" lo marca el escáner de almacén (unidad regresada al stock) y es
+  // un estado manual: el recálculo por viajes no lo pisa.
+  const { data: pedidoActual } = await supabase
+    .from("pedidos")
+    .select("estado")
+    .eq("id", pedidoId)
+    .maybeSingle();
+  if (pedidoActual?.estado === "devuelto") return "devuelto";
+
   const { data: viajes } = await supabase
     .from("viajes")
     .select("id, tipo, motivo_recojo, estado")

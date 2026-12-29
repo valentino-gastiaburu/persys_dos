@@ -26,7 +26,7 @@ export async function GET() {
   const { data: asignaciones, error: asigError } = await supabase
     .from("viaje_producto_unicos")
     .select(
-      "producto_unico_id, viajes!viaje_producto_unicos_viaje_id_fkey(codigo, pedidos!viajes_pedido_id_fkey(codigo))"
+      "producto_unico_id, viajes!viaje_producto_unicos_viaje_id_fkey(codigo, fecha, pedidos!viajes_pedido_id_fkey(codigo))"
     )
     .order("fecha_alistado", { ascending: false });
 
@@ -34,13 +34,17 @@ export async function GET() {
     return Response.json({ error: "No se pudo obtener las asignaciones de viaje" }, { status: 500 });
   }
 
-  const asigMap = new Map<string, { viaje: string; pedido: string }>();
+  const asigMap = new Map<string, { viaje: string; pedido: string; fecha: string | null }>();
   for (const a of asignaciones ?? []) {
     const key = a.producto_unico_id as string;
     if (asigMap.has(key)) continue;
-    const v = a.viajes as unknown as { codigo: string; pedidos: { codigo: string } | null } | null;
+    const v = a.viajes as unknown as {
+      codigo: string;
+      fecha: string | null;
+      pedidos: { codigo: string } | null;
+    } | null;
     if (!v) continue;
-    asigMap.set(key, { viaje: v.codigo, pedido: v.pedidos?.codigo ?? "—" });
+    asigMap.set(key, { viaje: v.codigo, pedido: v.pedidos?.codigo ?? "—", fecha: v.fecha ?? null });
   }
 
   const filas = (data ?? []).map((r) => {
@@ -50,6 +54,7 @@ export async function GET() {
       ...r,
       viaje: asig?.viaje ?? null,
       pedido: asig?.pedido ?? null,
+      fecha: asig?.fecha ?? null,
     };
   });
 

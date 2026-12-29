@@ -5,6 +5,7 @@ import QrScanner from "qr-scanner";
 import { api } from "@/lib/api";
 import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
 import CrearUnidad from "@/components/CrearUnidad";
+import AvisoDevolucion, { type AvisoDevolucionData } from "@/components/AvisoDevolucion";
 
 const HEX8 = /^[0-9a-f]{8}$/;
 
@@ -76,6 +77,8 @@ export default function EscanerAlmacen() {
   const [camMsg, setCamMsg] = useState<string | null>(null);
   const [manual, setManual] = useState("");
   const [asignando, setAsignando] = useState<string | null>(null);
+  const [retornando, setRetornando] = useState(false);
+  const [aviso, setAviso] = useState<AvisoDevolucionData | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lecturaRef = useRef<{ codigo: string; desde: number } | null>(null);
 
@@ -195,8 +198,43 @@ export default function EscanerAlmacen() {
     setExito(`Listo: ${info.unidad.nombre} (${info.unidad.talla}) quedó asignado al pedido ${a.pedido}.`);
   }
 
+  async function retornar() {
+    if (!info || !info.existe) return;
+    const ped = info.asignacion?.pedido;
+    const ok = window.confirm(
+      `¿Regresar esta prenda al stock?${ped ? ` El pedido ${ped} pasará a "Devuelto".` : ""}`
+    );
+    if (!ok) return;
+    setRetornando(true);
+    setError(null);
+    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(
+      `/api/escanear/${info.codigo}/retornar`,
+      { method: "POST" }
+    );
+    setRetornando(false);
+    if (err || !data) {
+      setError(err ?? "No se pudo regresar la prenda al stock.");
+      return;
+    }
+    setInfo(null);
+    if (data.pedido) {
+      setAviso({
+        pedido: data.pedido,
+        vendedora: data.vendedora,
+        cliente: data.cliente,
+        fecha: data.fecha,
+        prenda: `${info.unidad.imei} (talla ${info.unidad.talla}) · ${info.unidad.nombre}`,
+      });
+    }
+    setExito(
+      `Listo: ${info.unidad.nombre} (${info.unidad.talla}) volvió al stock.` +
+        (data.pedido_devuelto && data.pedido ? ` El pedido ${data.pedido} quedó como devuelto.` : "")
+    );
+  }
+
   return (
     <div className="mx-auto max-w-lg space-y-4">
+      <AvisoDevolucion aviso={aviso} onClose={() => setAviso(null)} />
       <div>
         <h1 className="text-xl font-bold text-slate-800">Escanear prenda</h1>
         <p className="text-sm text-slate-500">Escanea el QR de una prenda para ver su estado.</p>
@@ -259,7 +297,13 @@ export default function EscanerAlmacen() {
           )}
 
           {info && info.existe && (
-            <ResultadoExiste info={info} asignando={asignando} onAsignar={asignar} />
+            <ResultadoExiste
+              info={info}
+              asignando={asignando}
+              onAsignar={asignar}
+              retornando={retornando}
+              onRetornar={retornar}
+            />
           )}
 
           {info && !info.existe && (
@@ -286,10 +330,14 @@ function ResultadoExiste({
   info,
   asignando,
   onAsignar,
+  retornando,
+  onRetornar,
 }: {
   info: Extract<Info, { existe: true }>;
   asignando: string | null;
   onAsignar: (a: Asignable) => void;
+  retornando: boolean;
+  onRetornar: () => void;
 }) {
   const { unidad, situacion, asignacion, asignables } = info;
   const est = ESTILO[situacion];
@@ -334,6 +382,18 @@ function ResultadoExiste({
           <p className="text-xs text-slate-400">QR {unidad.codigo_qr}</p>
         </div>
       </div>
+
+      {situacion === "enviado" && (
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-sm text-slate-600">
+            ¿La prenda está de vuelta en el almacén? Puedes regresarla al stock
+            {asignacion ? `; el pedido ${asignacion.pedido} pasará a "Devuelto".` : "."}
+          </p>
+          <Button variant="success" className="w-full" disabled={retornando} onClick={onRetornar}>
+            {retornando ? "Regresando..." : "Regresar al stock"}
+          </Button>
+        </div>
+      )}
 
       {situacion === "libre" && (
         <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">

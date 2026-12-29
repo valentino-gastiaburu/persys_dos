@@ -116,8 +116,19 @@
   los viajes no terminados y devuelve a stock **solo** las unidades que siguen en
   almacén (`almacen_espera`). Las que están en camino o entregadas NO se tocan (quedan
   en "Pendientes a regresar al stock"); no se registra kardex porque nunca hubo salida.
-- Los estados de pedido `cerrado` y `devuelto` existen en el enum pero **ningún flujo
-  los asigna aún** (pendiente de definir).
+- **`devuelto` (pedido):** lo asigna el escáner de almacén. Si se escanea (en **Escanear**
+  o en **Conteo**) una unidad que figura como **enviada** (`en_viaje`), se muestra el
+  pedido y la fecha del viaje y aparece **"Regresar al stock"**
+  (`POST /api/escanear/[codigo]/retornar`, roles almacen/controller/admin): la unidad
+  vuelve a `en_almacen` (kardex de entrada + historial), su VPU queda `devuelto` y el
+  pedido pasa a `devuelto` (salvo que ya esté cancelado). Tras regresar sale un **aviso**
+  (cuadro "Avisar a la vendedora"): según el pedido el cliente pidió esa prenda; si se
+  acordó que ya no la querrá hay que modificar el pedido; indica el **nombre de la
+  vendedora que hizo la venta** (`vendedora_1_id`) para que le avisen, la **fecha de
+  envío** y el **código del pedido**. Es un estado manual: el
+  recálculo por viajes (`syncEstadoPedidoPorViajes`) no lo pisa. Las demás unidades del
+  pedido siguen enviadas hasta que se escaneen igual. Los pagos no se tocan.
+- `cerrado` existe en el enum pero **ningún flujo lo asigna aún** (pendiente de definir).
 
 **Automáticas** (`syncEstadoPedidoPorViajes` en `lib/pedidos.ts`):
 - **Regla de rank mínimo entre viajes de entrega:** el pedido sigue al viaje de

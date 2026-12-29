@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
 import ProductoCombobox from "@/components/ProductoCombobox";
 import CrearUnidad, { type Creada } from "@/components/CrearUnidad";
+import AvisoDevolucion, { type AvisoDevolucionData } from "@/components/AvisoDevolucion";
 import QrScanner from "qr-scanner";
 
 const STORAGE_KEY = "persys:conteo";
@@ -19,6 +20,7 @@ type Unidad = {
   talla: string;
   pedido: string | null;
   viaje: string | null;
+  fecha: string | null;
 };
 
 type Resultado = "ok" | "fuera";
@@ -33,6 +35,7 @@ type Escaneo = {
   talla?: string;
   pedido?: string;
   viaje?: string;
+  fecha?: string;
   when: number;
 };
 
@@ -64,6 +67,7 @@ function mapUnidades(rows: unknown[]): Unidad[] {
       estado: string;
       viaje: string | null;
       pedido: string | null;
+      fecha?: string | null;
       productos: { imei: string; nombre: string } | null;
       tallas: { nombre: string } | null;
     };
@@ -76,8 +80,14 @@ function mapUnidades(rows: unknown[]): Unidad[] {
       talla: raw.tallas?.nombre ?? "—",
       pedido: raw.pedido ?? null,
       viaje: raw.viaje ?? null,
+      fecha: raw.fecha ?? null,
     };
   });
+}
+
+function fechaCorta(f: string) {
+  const [y, m, d] = f.split("-");
+  return y && m && d ? `${d}/${m}/${y}` : f;
 }
 
 function genKey() {
@@ -108,6 +118,7 @@ function rebuild(list: Escaneo[], mapU: Map<string, Unidad>): Escaneo[] {
       talla: u.talla,
       pedido: u.pedido ?? undefined,
       viaje: u.viaje ?? undefined,
+      fecha: u.fecha ?? undefined,
     });
   }
   return out;
@@ -496,9 +507,14 @@ export default function ConteoAlmacen() {
         talla: u.talla,
         pedido: u.pedido ?? undefined,
         viaje: u.viaje ?? undefined,
+        fecha: u.fecha ?? undefined,
         when: now,
       });
-      mostrarFlash("warn", `No debería estar en stock: ${u.imei} (${u.talla}) — ${ESTADO_LABEL[u.estado] ?? u.estado}`);
+      mostrarFlash(
+        "warn",
+        `No debería estar en stock: ${u.imei} (${u.talla}) — ${ESTADO_LABEL[u.estado] ?? u.estado}` +
+          (u.pedido ? ` · Pedido ${u.pedido}${u.fecha ? ` (${fechaCorta(u.fecha)})` : ""}` : "")
+      );
       return;
     }
 
@@ -524,6 +540,48 @@ export default function ConteoAlmacen() {
   async function recargarUnidades() {
     const { data } = await api<{ productos_unicos: unknown[] }>("/api/productos-unicos");
     if (data) setUnidades(mapUnidades(data.productos_unicos ?? []));
+  }
+
+  const [retornando, setRetornando] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<AvisoDevolucionData | null>(null);
+
+  // Prenda que figuraba como enviada pero está físicamente en almacén: vuelve al
+  // stock (y su pedido pasa a "devuelto"); en el conteo pasa a contarse como OK.
+  async function retornar(e: Escaneo) {
+    const ok = window.confirm(
+      `¿Regresar ${e.imei ?? e.codigo} (${e.talla ?? ""}) al stock?${e.pedido ? ` El pedido ${e.pedido} pasará a "Devuelto".` : ""}`
+    );
+    if (!ok) return;
+    setRetornando(e.key);
+    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(`/api/escanear/${e.codigo}/retornar`, {
+      method: "POST",
+    });
+    setRetornando(null);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setError(null);
+    if (data?.pedido) {
+      setAviso({
+        pedido: data.pedido,
+        vendedora: data.vendedora,
+        cliente: data.cliente,
+        fecha: data.fecha ?? e.fecha ?? null,
+        prenda: `${e.imei ?? e.codigo} (talla ${e.talla ?? "—"})${e.nombre ? ` · ${e.nombre}` : ""}`,
+      });
+    }
+    await recargarUnidades();
+    setEscaneados((prev) => {
+      const yaOk = prev.some((x) => x.codigo === e.codigo && x.res === "ok");
+      return prev.flatMap((x) => {
+        if (x.key !== e.key) return [x];
+        if (yaOk) return [];
+        return [{ ...x, res: "ok" as const, estado: "en_almacen", pedido: undefined, viaje: undefined, fecha: undefined }];
+      });
+    });
+    setFlash({ tipo: "ok", texto: `Regresada al stock: ${e.imei ?? e.codigo} (${e.talla ?? ""})` });
+    setTimeout(() => setFlash(null), 3000);
   }
 
   function descartar(codigo: string) {
@@ -580,6 +638,7 @@ export default function ConteoAlmacen() {
 
   return (
     <div className="space-y-4">
+      <AvisoDevolucion aviso={aviso} onClose={() => setAviso(null)} />
       {toast && (
         <div
           key={toast.id}
@@ -899,17 +958,28 @@ export default function ConteoAlmacen() {
                         </span>
                         {e.viaje && (
                           <span className="text-xs text-red-500">
-                            Viaje {e.viaje}
-                            {e.pedido && <> · P {e.pedido}</>}
+                            Pedido {e.pedido ?? "—"} · Viaje {e.viaje}
+                            {e.fecha && <> · {fechaCorta(e.fecha)}</>}
                           </span>
                         )}
-                        <button
-                          onClick={() => quitar(e.key)}
-                          className="ml-auto text-xs text-slate-400 hover:text-red-700"
-                          title="Quitar"
-                        >
-                          quitar
-                        </button>
+                        <div className="ml-auto flex items-center gap-3">
+                          {e.estado === "en_viaje" && (
+                            <button
+                              onClick={() => void retornar(e)}
+                              disabled={retornando === e.key}
+                              className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              {retornando === e.key ? "Regresando..." : "Regresar al stock"}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => quitar(e.key)}
+                            className="text-xs text-slate-400 hover:text-red-700"
+                            title="Quitar"
+                          >
+                            quitar
+                          </button>
+                        </div>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-red-600">
                         <span className="font-mono">{e.codigo}</span>

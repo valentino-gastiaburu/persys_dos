@@ -301,10 +301,13 @@ export async function PATCH(
       }
     }
 
+    // Las unidades ya devueltas (ej. regresadas al stock desde el escáner) no
+    // participan en el envío ni en la entrega.
     const { data: unidades } = await supabase
       .from("viaje_producto_unicos")
       .select("producto_unico_id, detalle_pedido_id")
-      .eq("viaje_id", id);
+      .eq("viaje_id", id)
+      .neq("estado", "devuelto");
     const unicoIds = (unidades ?? []).map((u) => u.producto_unico_id);
 
     const estadoPedidoAnterior = (
