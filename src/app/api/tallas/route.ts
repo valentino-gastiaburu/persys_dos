@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { getStockVentasPorTalla, TIPO_TALLA_TIPOS } from "@/lib/productos";
+import { SIN_LIMITE } from "@/lib/tallasUi";
 
 // GET /api/tallas — tallas del sistema, o de un producto si va ?producto_id=<id>.
 // Las tallas de un producto vienen de su escala según tipo_talla (NO de
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
       await Promise.all([
         supabase
           .from("productos")
-          .select("id, tipo_talla")
+          .select("id, tipo_talla, es_dropship")
           .eq("id", productoId)
           .maybeSingle(),
         supabase
@@ -36,7 +37,9 @@ export async function GET(request: NextRequest) {
       ]);
     if (errU) return Response.json({ error: "Error de base de datos" }, { status: 500 });
 
-    const tipos = TIPO_TALLA_TIPOS[producto?.tipo_talla ?? ""] ?? [];
+    // Gamarra (dropshipping): todas las tallas y sin tope de stock (no hay stock en almacén).
+    const esGamarra = producto?.es_dropship === true;
+    const tipos = TIPO_TALLA_TIPOS[esGamarra ? "ABC" : (producto?.tipo_talla ?? "")] ?? [];
     const tallas = (tallasRows ?? []).filter((t) => tipos.includes(t.tipo));
 
     const conteo: Record<string, number> = {};
@@ -48,7 +51,7 @@ export async function GET(request: NextRequest) {
         nombre: t.nombre,
         tipo: t.tipo,
         cantidad: conteo[t.id] ?? 0,
-        cantidad_ventas: stockVentas[`${productoId}|${t.id}`] ?? 0,
+        cantidad_ventas: esGamarra ? SIN_LIMITE : (stockVentas[`${productoId}|${t.id}`] ?? 0),
       })),
     });
   }

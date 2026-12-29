@@ -79,6 +79,13 @@ export async function syncProductoTallas(productoId: string, tipoTalla: string) 
   }
 }
 
+// Ids de productos Gamarra (dropshipping): se venden sin stock en almacén, así que no
+// reservan ni validan stock por talla.
+export async function idsGamarra(): Promise<Set<string>> {
+  const { data } = await getSupabase().from("productos").select("id").eq("es_dropship", true);
+  return new Set((data ?? []).map((p: any) => p.id as string));
+}
+
 export async function tienePedidos(productoId: string): Promise<boolean> {
   const supabase = getSupabase();
   const { data } = await supabase
@@ -150,6 +157,7 @@ async function getComprometidasPorTalla() {
   const ids = (pedidos ?? []).map((p: any) => p.id);
   const comprometidas: Record<string, number> = {};
   if (ids.length === 0) return comprometidas;
+  const gamarra = await idsGamarra();
   const { data: detalles } = await supabase
     .from("detalles_pedido")
     .select("id, producto_id, talla_stock, talla_vendida, cantidad")
@@ -170,6 +178,7 @@ async function getComprometidasPorTalla() {
   }
 
   for (const d of detalles ?? []) {
+    if (gamarra.has(d.producto_id)) continue; // Gamarra no reserva stock
     const tallaReserva = d.talla_stock ?? d.talla_vendida;
     if (!tallaReserva) continue;
     const k = `${d.producto_id}|${tallaReserva}`;
@@ -340,10 +349,11 @@ export async function validarStockLineas(
   lineas: LineaStock[]
 ): Promise<{ conflictos: ConflictoStock[]; stockVentas: Record<string, number> }> {
   const supabase = getSupabase();
-  const stockVentas = await getStockVentasPorTalla();
+  const [stockVentas, gamarra] = await Promise.all([getStockVentasPorTalla(), idsGamarra()]);
 
   const necesitado: Record<string, number> = {};
   for (const l of lineas) {
+    if (gamarra.has(l.producto_id)) continue; // Gamarra se vende sin stock en almacén
     // Un entalle consume la talla STOCK: la unidad física que se toma y se
     // modifica a la talla vendida.
     const tallaReserva = l.talla_stock ?? l.talla_vendida;

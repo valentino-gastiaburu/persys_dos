@@ -6,6 +6,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Badge, Modal, Spinner, ErrorBanner, Textarea } from "@/components/ui";
 import ProductoCombobox from "@/components/ProductoCombobox";
+import { textoDisp } from "@/lib/tallasUi";
 
 const ESTADO_BADGE: Record<string, string> = {
   borrador: "slate",
@@ -1520,7 +1521,7 @@ function EditarViajeModal({
                       .filter((t) => dispLocal(productoId, t.id) > 0)
                       .map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.nombre} ({dispLocal(productoId, t.id)} disp.)
+                          {t.nombre} ({textoDisp(dispLocal(productoId, t.id))})
                         </option>
                       ))
                   ) : (
@@ -2478,7 +2479,7 @@ function NuevoViajeEntregaModal({
                   .filter((t) => dispLocal(productoId, t.id) > 0)
                   .map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.nombre} ({dispLocal(productoId, t.id)} disp.)
+                      {t.nombre} ({textoDisp(dispLocal(productoId, t.id))})
                     </option>
                   ))
               ) : (
@@ -3238,7 +3239,7 @@ function EditarProductosModal({
                   .filter((t) => dispLocal(productoId, t.id) > 0)
                   .map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.nombre} ({dispLocal(productoId, t.id)} disp.)
+                      {t.nombre} ({textoDisp(dispLocal(productoId, t.id))})
                     </option>
                   ))
               ) : (
@@ -3336,7 +3337,7 @@ function EditarProductosModal({
                           .filter((t) => t.id === l.talla_stock || dispLocal(l.producto_id, t.id) > 0)
                           .map((t) => (
                             <option key={t.id} value={t.id}>
-                              {t.nombre} ({dispLocal(l.producto_id, t.id)} disp.)
+                              {t.nombre} ({textoDisp(dispLocal(l.producto_id, t.id))})
                             </option>
                           ))}
                       </select>

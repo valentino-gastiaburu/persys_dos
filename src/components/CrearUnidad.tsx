@@ -51,7 +51,7 @@ export default function CrearUnidad({
       }
       setProductos(
         (data.productos ?? []).filter(
-          (p) => !p.es_dropship && p.tipo_talla !== "sin_talla" && p.estado !== "eliminado"
+          (p) => p.tipo_talla !== "sin_talla" && p.estado !== "eliminado"
         )
       );
     })();

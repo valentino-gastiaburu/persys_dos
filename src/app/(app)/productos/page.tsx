@@ -351,7 +351,14 @@ function ListaProductos({ onEditar }: { onEditar: (id: string) => void }) {
     [productos, q]
   );
 
-  const conStock = useMemo(() => filtrados.filter((p) => !p.es_dropship), [filtrados]);
+  // Los Gamarra salen en las tablas A/B/C solo cuando tienen stock en alguna talla; con todo en 0
+  // quedan invisibles ahí (se ven siempre en la pestaña "Gamarra").
+  const sumaStock = (m: Record<string, Record<string, number>> | undefined) =>
+    Object.values(m ?? {}).reduce((acc, porTalla) => acc + Object.values(porTalla).reduce((x, n) => x + n, 0), 0);
+  const conStock = useMemo(
+    () => filtrados.filter((p) => !p.es_dropship || sumaStock(p.stock) > 0 || sumaStock(p.stock_ventas) > 0),
+    [filtrados]
+  );
   const dropship = useMemo(() => filtrados.filter((p) => p.es_dropship), [filtrados]);
 
   const enTipo = (tipo: string) =>
@@ -397,7 +404,7 @@ function ListaProductos({ onEditar }: { onEditar: (id: string) => void }) {
             {(
               [
                 { id: "stock", label: "Con stock" },
-                { id: "dropship", label: "Dropshipping" },
+                { id: "dropship", label: "Gamarra" },
               ] as const
             ).map((v) => (
               <button
@@ -473,8 +480,8 @@ function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEdita
   if (productos.length === 0) {
     return (
       <EmptyState
-        title="No hay productos dropshipping"
-        subtitle="Créalos en la pestaña 'Crear producto nuevo' marcando 'Producto externo'"
+        title="No hay productos Gamarra"
+        subtitle="Créalos en 'Crear producto nuevo' eligiendo GAMARRA en Tipo de producto"
       />
     );
   }
@@ -499,7 +506,7 @@ function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEdita
           <div className="flex flex-1 flex-col gap-1 p-3">
             <div className="flex items-start justify-between gap-2">
               <span className="font-semibold leading-snug text-slate-800">{p.nombre}</span>
-              <Badge color="blue">Dropship</Badge>
+              <Badge color="blue">Gamarra</Badge>
             </div>
             <span className="font-mono text-xs text-slate-500">{p.imei}</span>
             {p.detalles && <p className="mt-1 text-sm text-slate-600">{p.detalles}</p>}
@@ -662,18 +669,18 @@ function TablaTipo({
 // ─── Crear ─────────────────────────────────────────────────────
 
 function CrearProducto({ onCreado }: { onCreado: () => void }) {
-  const [esDropship, setEsDropship] = useState(false);
   const [imei, setImei] = useState("");
   const [nombre, setNombre] = useState("");
+  // Tipo de producto: A, B y/o C (con stock propio) o Gamarra (dropshipping, todas las tallas).
   const [seleccion, setSeleccion] = useState<Record<string, boolean>>({
     A: false,
     B: false,
     C: false,
   });
+  const [gamarra, setGamarra] = useState(false);
+  const [tallasSistema, setTallasSistema] = useState<Talla[]>([]);
   const [precio, setPrecio] = useState("");
   const [fotoUrl, setFotoUrl] = useState<string | null>(null);
-  const [detalles, setDetalles] = useState("");
-  const [proveedorId, setProveedorId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [creado, setCreado] = useState<string | null>(null);
@@ -684,20 +691,31 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
   const [idNuevo, setIdNuevo] = useState(() => crearUuid());
   const codigo = useMemo(() => codigoProducto(idNuevo), [idNuevo]);
 
-  const { proveedores, recargar } = useListaProveedores();
-  const [modalNuevoProveedor, setModalNuevoProveedor] = useState(false);
   const fotoRef = useRef<FotoUploadHandle>(null);
+
+  useEffect(() => {
+    api<{ tallas: Talla[] }>("/api/tallas").then((r) => setTallasSistema(r.data?.tallas ?? []));
+  }, []);
 
   const tipoTalla = useMemo(
     () => OPCIONES_TALLA.filter((t) => seleccion[t]).join(""),
     [seleccion]
   );
 
+  // Tallas de cada tipo, para mostrarlas en gris junto al nombre del tipo.
+  const tallasDe = (tipo: string) =>
+    tallasSistema.filter((t) => t.tipo === tipo).map((t) => t.nombre).join(", ");
+  const DESCRIPCION: Record<string, string> = {
+    A: "letras",
+    B: "números grandes",
+    C: "números pequeños",
+  };
+
   async function guardar() {
     setError(null);
     setCreado(null);
-    if (!esDropship && !tipoTalla) {
-      setError("Selecciona al menos un tipo de talla.");
+    if (!gamarra && !tipoTalla) {
+      setError("Selecciona el tipo de producto.");
       return;
     }
     setLoading(true);
@@ -713,12 +731,10 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
         id: idNuevo,
         imei,
         nombre,
-        tipo_talla: esDropship ? "sin_talla" : tipoTalla,
+        tipo_talla: gamarra ? "ABC" : tipoTalla,
         precio_referencial: Number(precio || 0),
         foto_url: urlFoto?.trim() || null,
-        es_dropship: esDropship,
-        detalles: esDropship ? detalles.trim() || null : null,
-        proveedor_id: esDropship && proveedorId ? proveedorId : null,
+        es_dropship: gamarra,
       }),
     });
     setLoading(false);
@@ -729,87 +745,78 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
     const p = data?.producto;
     setCreado(
       p
-        ? `${p.nombre} creado${esDropship ? " como producto dropshipping" : " con 0 unidades en todas sus tallas"}.`
+        ? `${p.nombre} creado${gamarra ? " como producto Gamarra (todas las tallas)" : ""} con 0 unidades en todas sus tallas.`
         : "Producto creado."
     );
     setImei("");
     setNombre("");
     setSeleccion({ A: false, B: false, C: false });
+    setGamarra(false);
     setPrecio("");
     setFotoUrl("");
-    setDetalles("");
-    setProveedorId("");
     setIdNuevo(crearUuid());
   }
 
+  const botonTipo = (activo: boolean) =>
+    `rounded-lg border px-4 py-2 text-left text-sm font-medium transition-colors ${
+      activo
+        ? "border-blue-600 bg-blue-600 text-white"
+        : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+    }`;
+
   return (
     <div className="max-w-xl">
-      <div className="mb-4">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setEsDropship(false)}
-            className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
-              !esDropship
-                ? "border-blue-600 bg-blue-600 text-white"
-                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            Producto con stock
-          </button>
-          <button
-            type="button"
-            onClick={() => setEsDropship(true)}
-            className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
-              esDropship
-                ? "border-blue-600 bg-blue-600 text-white"
-                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            Producto externo (dropshipping)
-          </button>
-        </div>
-      </div>
-
       <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-        {esDropship && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
-            Sin stock físico: se compra al proveedor al momento de la venta. El comentario de
-            talla/color va en el viaje al agendar.
-          </div>
-        )}
         <Input label="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} required />
         <Input label="IMEI" value={imei} onChange={(e) => setImei(e.target.value)} required />
 
-        {!esDropship && (
-          <div>
-            <span className="mb-1 block font-medium text-slate-700">Tipo de talla</span>
-            <div className="flex flex-wrap gap-2">
-              {OPCIONES_TALLA.map((tipo) => (
-                <button
-                  key={tipo}
-                  type="button"
-                  onClick={() => setSeleccion((s) => ({ ...s, [tipo]: !s[tipo] }))}
-                  className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
-                    seleccion[tipo]
-                      ? "border-blue-600 bg-blue-600 text-white"
-                      : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+        <div>
+          <span className="mb-1 block font-medium text-slate-700">Tipo de producto</span>
+          <div className="flex flex-wrap gap-2">
+            {OPCIONES_TALLA.map((tipo) => (
+              <button
+                key={tipo}
+                type="button"
+                onClick={() => {
+                  setGamarra(false);
+                  setSeleccion((s) => ({ ...s, [tipo]: !s[tipo] }));
+                }}
+                className={botonTipo(!gamarra && seleccion[tipo])}
+              >
+                Talla {tipo}
+                <span
+                  className={`block text-xs font-normal ${
+                    !gamarra && seleccion[tipo] ? "text-blue-100" : "text-slate-400"
                   }`}
                 >
-                  Talla {tipo}
-                </button>
-              ))}
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Puedes elegir varias a la vez.
-              {tipoTalla && (
-                <span className="ml-1 font-semibold text-blue-600">
-                  → {TIPO_TALLA_LABEL[tipoTalla] ?? tipoTalla}
+                  ({DESCRIPCION[tipo]}
+                  {tallasDe(tipo) ? `: ${tallasDe(tipo)}` : ""})
                 </span>
-              )}
-            </p>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setGamarra((g) => !g);
+                setSeleccion({ A: false, B: false, C: false });
+              }}
+              className={botonTipo(gamarra)}
+            >
+              GAMARRA
+              <span className={`block text-xs font-normal ${gamarra ? "text-blue-100" : "text-slate-400"}`}>
+                (tallas varias)
+              </span>
+            </button>
           </div>
-        )}
+          <p className="mt-1 text-xs text-slate-400">
+            Puedes elegir varias tallas a la vez (A, B, C). Gamarra es aparte.
+            {!gamarra && tipoTalla && (
+              <span className="ml-1 font-semibold text-blue-600">
+                → {TIPO_TALLA_LABEL[tipoTalla] ?? tipoTalla}
+              </span>
+            )}
+          </p>
+        </div>
 
         <Input
           label="Precio referencial (S/)"
@@ -819,39 +826,7 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
           onChange={(e) => setPrecio(e.target.value)}
         />
 
-<FotoUpload ref={fotoRef} valor={fotoUrl || null} onChange={setFotoUrl} imei={imei} codigo={codigo} />
-
-        {esDropship && (
-          <>
-            <div>
-              <Textarea
-                label="Detalles (colores / tallas disponibles)"
-                value={detalles}
-                onChange={(e) => setDetalles(e.target.value)}
-                rows={3}
-                placeholder="Ej: Color rosa, tallas S/M/L"
-              />
-            </div>
-            <div className="flex items-end gap-2">
-              <Select
-                label="Proveedor (opcional)"
-                value={proveedorId}
-                onChange={(e) => setProveedorId(e.target.value)}
-                className="flex-1"
-              >
-                <option value="">Sin proveedor</option>
-                {proveedores.map((pr) => (
-                  <option key={pr.id} value={pr.id}>
-                    {pr.nombre}
-                  </option>
-                ))}
-              </Select>
-              <Button variant="secondary" size="sm" onClick={() => setModalNuevoProveedor(true)}>
-                + Nuevo
-              </Button>
-            </div>
-          </>
-        )}
+        <FotoUpload ref={fotoRef} valor={fotoUrl || null} onChange={setFotoUrl} imei={imei} codigo={codigo} />
 
         <ErrorBanner message={error} />
 
@@ -870,17 +845,6 @@ function CrearProducto({ onCreado }: { onCreado: () => void }) {
           </Button>
         </div>
       </div>
-
-      <Modal open={modalNuevoProveedor} onClose={() => setModalNuevoProveedor(false)} title="Nuevo proveedor">
-        <FormProveedor
-          onGuardado={(p) => {
-            setModalNuevoProveedor(false);
-            recargar();
-            setProveedorId(p.id);
-          }}
-          onCancel={() => setModalNuevoProveedor(false)}
-        />
-      </Modal>
     </div>
   );
 }
@@ -964,7 +928,7 @@ function EditarProductos({ productoSel }: { productoSel: string | null }) {
                 <span className="block truncate text-sm font-medium text-slate-800">{p.nombre}</span>
                 <span className="block truncate font-mono text-xs text-slate-400">
                   {p.imei}
-                  {p.es_dropship && <span className="ml-1 text-cyan-600">· dropship</span>}
+                  {p.es_dropship && <span className="ml-1 text-cyan-600">· Gamarra</span>}
                 </span>
               </span>
             </button>
@@ -1131,7 +1095,7 @@ function FormEditarProducto({
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-slate-800">{producto.nombre}</h2>
         {producto.es_dropship ? (
-          <Badge color="cyan">Dropshipping</Badge>
+          <Badge color="cyan">Gamarra</Badge>
         ) : (
           <Badge color="green">Con stock</Badge>
         )}
@@ -1162,7 +1126,7 @@ function FormEditarProducto({
 
       {!producto.es_dropship && (
         <div>
-          <span className="mb-1 block font-medium text-slate-700">Tipo de talla (solo agregar)</span>
+          <span className="mb-1 block font-medium text-slate-700">Tipo de producto (solo agregar)</span>
           <div className="flex flex-wrap gap-2">
             {OPCIONES_TALLA.map((tipo) => {
               const activo = seleccion[tipo];
@@ -1304,7 +1268,7 @@ function ProveedoresTab() {
       <ErrorBanner message={error} />
 
       {proveedores.length === 0 ? (
-        <EmptyState title="No hay proveedores" subtitle="Crea el primero para registrar productos dropshipping" />
+        <EmptyState title="No hay proveedores" subtitle="Crea el primero para asociarlo a productos Gamarra" />
       ) : (
         <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
           <table className="w-full text-sm">

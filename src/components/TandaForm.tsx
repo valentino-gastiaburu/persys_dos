@@ -62,7 +62,7 @@ export default function TandaForm() {
       ]);
       // Dropship / sin talla no tienen stock físico ni QR: no se les crean unidades.
       setProductos(
-        (p.data?.productos ?? []).filter((x) => !x.es_dropship && x.tipo_talla !== "sin_talla")
+        (p.data?.productos ?? []).filter((x) => x.tipo_talla !== "sin_talla")
       );
       setTandas(t.data?.tandas ?? []);
       setFilas(t.data?.filas ?? []);

@@ -3,7 +3,7 @@ import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { sincronizarTotalesPedido } from "@/lib/pedidos";
-import { getStockVentasPorTalla } from "@/lib/productos";
+import { getStockVentasPorTalla, idsGamarra } from "@/lib/productos";
 import { recalcularEstadoViaje } from "@/lib/pedidos";
 
 // PATCH /api/pedidos/[id]/detalles/[detalleId] — editar cantidad/precio/entalle
@@ -77,7 +77,7 @@ export async function PATCH(
   // La talla que se consume es la STOCK.
   if (updates.cantidad !== undefined && cantidad > Number(detalle.cantidad)) {
     const tallaReserva = updates.talla_stock !== undefined ? updates.talla_stock : detalle.talla_stock;
-    if (tallaReserva) {
+    if (tallaReserva && !(await idsGamarra()).has(detalle.producto_id)) {
       const stockVentas = await getStockVentasPorTalla();
       const disponible = Number(stockVentas[`${detalle.producto_id}|${tallaReserva}`] ?? 0);
       if (disponible + Number(detalle.cantidad) < cantidad) {

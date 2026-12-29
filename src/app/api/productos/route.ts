@@ -25,9 +25,8 @@ export async function POST(request: NextRequest) {
   const imei = String(body.imei ?? "").trim();
   const nombre = String(body.nombre ?? "").trim();
   const esDropship = Boolean(body.es_dropship);
-  const tipoTalla = esDropship
-    ? "sin_talla"
-    : String(body.tipo_talla ?? "").trim();
+  // Gamarra (dropshipping) es un tipo de producto con TODAS las tallas (A+B+C) y stock 0.
+  const tipoTalla = esDropship ? "ABC" : String(body.tipo_talla ?? "").trim();
 
   if (!imei || !nombre) {
     return Response.json({ error: "IMEI y nombre son obligatorios" }, { status: 400 });
@@ -88,9 +87,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "No se pudo crear el producto" }, { status: 500 });
   }
 
-  if (!esDropship) {
-    await syncProductoTallas(producto.id, tipoTalla);
-  }
+  await syncProductoTallas(producto.id, tipoTalla);
   await registrarHistorialProducto({
     producto_id: producto.id,
     persona_id: user.id,

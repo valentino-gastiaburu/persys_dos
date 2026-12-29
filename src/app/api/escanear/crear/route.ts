@@ -38,12 +38,8 @@ export async function POST(request: NextRequest) {
   if (!producto || producto.estado === "eliminado") {
     return Response.json({ error: "Producto no encontrado" }, { status: 404 });
   }
-  if (producto.es_dropship) {
-    return Response.json({ error: "Un producto dropship no maneja stock físico" }, { status: 400 });
-  }
-
   // La talla debe pertenecer a la escala del producto (misma regla que /api/tallas).
-  const tipos = TIPO_TALLA_TIPOS[producto.tipo_talla as string] ?? [];
+  const tipos = TIPO_TALLA_TIPOS[producto.es_dropship ? "ABC" : (producto.tipo_talla as string)] ?? [];
   const { data: talla } = await supabase
     .from("tallas")
     .select("id, nombre, tipo")

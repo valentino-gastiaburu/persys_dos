@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Modal, ErrorBanner } from "@/components/ui";
+import { textoDisp } from "@/lib/tallasUi";
 
 type Producto = {
   id: string;
@@ -212,10 +213,7 @@ export default function NuevoPedidoPage() {
   // Los productos que manejan tallas (no dropship / no "sin_talla") exigen elegir
   // una talla de stock con stock disponible antes de poder añadirlos.
   const productoSeleccionado = productos.find((p) => p.id === selProducto);
-  const requiereTalla =
-    !!productoSeleccionado &&
-    !productoSeleccionado.es_dropship &&
-    productoSeleccionado.tipo_talla !== "sin_talla";
+  const requiereTalla = !!productoSeleccionado && productoSeleccionado.tipo_talla !== "sin_talla";
 
   // El campo "Talla" es la talla de STOCK (origen): la unidad física que se toma.
   // El entalle es opcional: la talla vendida (destino) se llena con la misma talla
@@ -264,7 +262,7 @@ export default function NuevoPedidoPage() {
     const precio = Number(selPrecio);
     if (!p || !cant || cant <= 0) return;
 
-    const requiere = !p.es_dropship && p.tipo_talla !== "sin_talla";
+    const requiere = p.tipo_talla !== "sin_talla";
     if (requiere && !selTalla) {
       setError("Este producto maneja tallas: elige una talla con stock disponible.");
       return;
@@ -749,7 +747,7 @@ export default function NuevoPedidoPage() {
                     {tallasConStock.length > 0 ? (
                       tallasConStock.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.nombre} ({t.cantidad_ventas} disp.)
+                          {t.nombre} ({textoDisp(t.cantidad_ventas)})
                         </option>
                       ))
                     ) : (
@@ -762,7 +760,7 @@ export default function NuevoPedidoPage() {
                     {tallasConStock.length > 0 ? (
                       tallasConStock.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.nombre} ({t.cantidad_ventas} disp.)
+                          {t.nombre} ({textoDisp(t.cantidad_ventas)})
                         </option>
                       ))
                     ) : (

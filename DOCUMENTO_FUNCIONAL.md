@@ -422,3 +422,15 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 5. **Datos de prueba "SMOKE"** quedaron en la BD. ¿Limpiarlos?
 6. El enum `tipo_talla` del `02_schema.sql` no incluye `AB`/`ABC` (solo los agrega
    `04_tallas.sql`). Al reconstruir la BD hay que correr ambos.
+
+## Productos Gamarra (antes "dropshipping")
+
+- Un solo formulario para crear productos. En **Tipo de producto**: Talla A (letras), B (números grandes),
+  C (números pequeños) o **GAMARRA** (tallas varias).
+- Un producto Gamarra se guarda con `es_dropship = true` y `tipo_talla = 'ABC'` (todas las tallas) y empieza con
+  **stock 0** en todas sus tallas. Sale en las tablas A, B y C de la lista (en 0) y también en la pestaña "Gamarra".
+- Al agendar un pedido con un Gamarra se **elige la talla** (cualquiera) para dejar registrado lo que compró la
+  clienta. **No valida ni reserva stock** (se muestra "sin límite").
+- El stock de un Gamarra solo sube si se agrega a mano en una **tanda** o si vuelve en un **viaje de retorno**.
+- Las líneas Gamarra siguen sin exigir escaneo para alistar el viaje.
+- El IMEI **no es la clave** del producto (la clave es un id interno): se puede editar.

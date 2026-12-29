@@ -3,7 +3,7 @@ import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { sincronizarTotalesPedido } from "@/lib/pedidos";
-import { getStockVentasPorTalla } from "@/lib/productos";
+import { getStockVentasPorTalla, idsGamarra } from "@/lib/productos";
 import { recalcularEstadoViaje } from "@/lib/pedidos";
 
 // POST /api/pedidos/[id]/detalles — agrega un detalle al pedido (borrador)
@@ -44,7 +44,8 @@ export async function POST(
   const stockVentas = await getStockVentasPorTalla();
   const tallaReserva = tallaStock ?? tallaVendida;
   const disponible = Number(stockVentas[`${productoId}|${tallaReserva}`] ?? 0);
-  if (tallaReserva && disponible < cantidad) {
+  const esGamarra = (await idsGamarra()).has(productoId);
+  if (!esGamarra && tallaReserva && disponible < cantidad) {
     return Response.json(
       { error: `Stock insuficiente: solo hay ${disponible} en esa talla` },
       { status: 400 }
