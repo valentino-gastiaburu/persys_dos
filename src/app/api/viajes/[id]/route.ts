@@ -257,9 +257,26 @@ export async function PATCH(
       return Response.json({ error: "Estado de viaje inválido" }, { status: 400 });
     }
 
+    // Un viaje cancelado no se reabre, y repetir el mismo estado duplicaría
+    // kardex e historial (salida/entrega).
+    if (viaje.estado === "cancelado") {
+      return Response.json({ error: "El viaje está cancelado" }, { status: 400 });
+    }
+    if (nuevoEstado === viaje.estado) {
+      return Response.json({ error: `El viaje ya está ${viaje.estado}` }, { status: 400 });
+    }
+
     const orden = ["programado", "alistado", "enviado", "terminado"];
     if (orden.indexOf(nuevoEstado) < orden.indexOf(viaje.estado)) {
       return Response.json({ error: "No se puede retroceder el estado" }, { status: 400 });
+    }
+    // Sin saltos: programado → alistado → enviado → terminado (un viaje no se
+    // puede enviar sin alistar, ni terminar sin haberse enviado).
+    if (orden.indexOf(nuevoEstado) - orden.indexOf(viaje.estado) > 1) {
+      return Response.json(
+        { error: `El viaje debe pasar primero por "${orden[orden.indexOf(viaje.estado) + 1]}"` },
+        { status: 400 }
+      );
     }
 
     if (nuevoEstado === "alistado") {

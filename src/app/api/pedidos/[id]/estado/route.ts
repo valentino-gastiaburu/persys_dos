@@ -6,6 +6,7 @@ import { registrarHistorialPedido, tienePendientesRetiro } from "@/lib/pedidos";
 
 // Transiciones manuales de estado del pedido.
 const TRANSICIONES: Record<string, string[]> = {
+  borrador: ["cancelado"],
   solicitado: ["confirmado", "cancelado"],
   confirmado: ["solicitado", "cancelado"],
 };

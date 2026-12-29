@@ -65,41 +65,33 @@ export async function POST(
       vpusPedido = (vpus ?? []) as typeof vpusPedido;
     }
 
-    // 5. Devolver unidades al stock y marcar VPUs como devueltos
-    const unidadesADevolver = vpusPedido.filter((v) => v.estado !== "devuelto");
-    if (unidadesADevolver.length > 0) {
-      const updates = unidadesADevolver.map((vpu) =>
-        supabase
-          .from("productos_unicos")
-          .update({ estado: "en_almacen" })
-          .eq("id", vpu.producto_unico_id)
-      );
-      await Promise.all(updates);
-
-      // Kardex: entrada al stock por cada unidad devuelta al cancelar el pedido
-      const kardex = unidadesADevolver.flatMap((v) => v.productos_unicos ?? []);
-      if (kardex.length > 0) {
-        await supabase.from("movimientos_stock").insert(
-          kardex.map((u) => ({
-            tipo: "entrada" as const,
-            producto_id: u.producto_id,
-            talla_id: u.talla_id,
-            cantidad: 1,
-            referencia_tipo: "pedido" as const,
-            referencia_id: id,
-            persona_id: user.id,
-            nota: `Pedido ${pedido.codigo} cancelado — unidad devuelta a stock`,
-          }))
-        );
-      }
+    // 5. Devolver al stock SOLO las unidades que siguen físicamente en almacén
+    // (almacen_espera: alistadas pero no enviadas). Las que ya salieron (en_viaje)
+    // o fueron entregadas NO se tocan: quedan para "Pendientes a regresar al stock".
+    // No hay kardex de entrada: esas unidades nunca tuvieron salida registrada.
+    const pendientesVpu = vpusPedido.filter((v) => v.estado !== "devuelto");
+    const idsPendientes = pendientesVpu.map((v) => v.producto_unico_id);
+    let unidadesADevolver: string[] = [];
+    if (idsPendientes.length > 0) {
+      const { data: enAlmacen } = await supabase
+        .from("productos_unicos")
+        .select("id")
+        .in("id", idsPendientes)
+        .eq("estado", "almacen_espera");
+      unidadesADevolver = (enAlmacen ?? []).map((u: { id: string }) => u.id);
     }
+    if (unidadesADevolver.length > 0) {
+      await supabase
+        .from("productos_unicos")
+        .update({ estado: "en_almacen" })
+        .in("id", unidadesADevolver);
 
-    // Marcar VPUs como devueltos para que no aparezcan en "Pendientes a regresar"
-    if (viajeIds.length > 0) {
+      // Marcar solo esos VPUs como devueltos para que no aparezcan en "Pendientes a regresar"
       await supabase
         .from("viaje_producto_unicos")
         .update({ estado: "devuelto" })
         .in("viaje_id", viajeIds)
+        .in("producto_unico_id", unidadesADevolver)
         .not("estado", "eq", "devuelto");
     }
 

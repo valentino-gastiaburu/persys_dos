@@ -112,6 +112,12 @@
 **Manuales** (tabla de pedidos y detalle, `POST /api/pedidos/[id]/estado`):
 - `borrador`/`solicitado` → `confirmado` (botón Confirmar, usa `/confirmar`), `cancelado`
 - `confirmado` → `solicitado` (Volver a Solicitar), `cancelado`
+- `POST /api/pedidos/[id]/cancelar` (controller/admin, desde cualquier estado): cancela
+  los viajes no terminados y devuelve a stock **solo** las unidades que siguen en
+  almacén (`almacen_espera`). Las que están en camino o entregadas NO se tocan (quedan
+  en "Pendientes a regresar al stock"); no se registra kardex porque nunca hubo salida.
+- Los estados de pedido `cerrado` y `devuelto` existen en el enum pero **ningún flujo
+  los asigna aún** (pendiente de definir).
 
 **Automáticas** (`syncEstadoPedidoPorViajes` en `lib/pedidos.ts`):
 - **Regla de rank mínimo entre viajes de entrega:** el pedido sigue al viaje de
@@ -241,7 +247,8 @@
 ### 4.6 Envío / término de viajes
 
 - Orden de estados: `programado` → `alistado` → `enviado` → `terminado`. **No se
-  puede retroceder.**
+  puede retroceder, ni repetir el mismo estado, ni saltar pasos (no se envía sin
+  alistar ni se termina sin enviar), ni reabrir un viaje cancelado.**
 - `enviado`: unidades pasan a `en_viaje` + kardex `salida`.
 - `terminado` (entrega): unidades `entregado`.
 - `terminado` (recojo): las líneas del regreso pasan de `pendiente_devolucion` a
