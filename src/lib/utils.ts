@@ -28,7 +28,7 @@ export function formatSoles(n: number | string | null | undefined): string {
 // Acepta: https://drive.google.com/file/d/FILEID/view?usp=sharing
 //         https://drive.google.com/open?id=FILEID
 //         https://drive.google.com/uc?id=FILEID&export=view
-export function driveImageUrl(url: string | null | undefined): string | null {
+export function driveImageUrl(url: string | null | undefined, ancho = 1000): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
@@ -38,7 +38,7 @@ export function driveImageUrl(url: string | null | undefined): string | null {
     trimmed.match(/drive\.google\.com\/(?:d|open)\/([^/?]+)/);
   const id = idMatch?.[1];
   if (!id) return trimmed;
-  return `https://drive.google.com/thumbnail?id=${id}&sz=w1000`;
+  return `https://drive.google.com/thumbnail?id=${id}&sz=w${ancho}`;
 }
 
 export function numeroOperacionValido(numero: string | null | undefined) {

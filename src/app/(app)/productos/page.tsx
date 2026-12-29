@@ -487,36 +487,33 @@ function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEdita
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
       {productos.map((p) => (
         <button
           key={p.id}
           type="button"
           onClick={() => onEditar(p.id)}
-          className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm transition-colors hover:border-blue-400 hover:shadow"
+          className="relative block aspect-[2/3] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left shadow-sm transition-colors hover:border-blue-400 hover:shadow"
         >
-          <div className="flex h-44 items-center justify-center bg-slate-100">
-            {p.foto_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={driveImageUrl(p.foto_url) ?? p.foto_url} alt={p.nombre} className="h-full w-full object-cover" />
-            ) : (
-              <span className="text-xs text-slate-400">Sin foto</span>
-            )}
-          </div>
-          <div className="flex flex-1 flex-col gap-1 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <span className="font-semibold leading-snug text-slate-800">{p.nombre}</span>
+          {p.foto_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={driveImageUrl(p.foto_url, 500) ?? p.foto_url}
+              alt={p.nombre}
+              loading="lazy"
+              className="absolute inset-0 h-full w-full object-cover object-top"
+            />
+          ) : (
+            <span className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">Sin foto</span>
+          )}
+          <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-white/75 p-2 backdrop-blur-sm">
+            <div className="flex items-start justify-between gap-1">
+              <span className="line-clamp-2 text-sm font-semibold leading-tight text-slate-800">{p.nombre}</span>
               <Badge color="blue">Gamarra</Badge>
             </div>
-            <span className="font-mono text-xs text-slate-500">{p.imei}</span>
-            {p.detalles && <p className="mt-1 text-sm text-slate-600">{p.detalles}</p>}
-            <div className="mt-auto pt-2">
-              {p.proveedor ? (
-                <Badge color="purple">{p.proveedor.nombre}</Badge>
-              ) : (
-                <span className="text-xs text-slate-400">Sin proveedor</span>
-              )}
-            </div>
+            <span className="font-mono text-xs text-slate-600">{p.imei}</span>
+            {p.detalles && <p className="line-clamp-2 text-xs text-slate-600">{p.detalles}</p>}
+            {p.proveedor && <Badge color="purple">{p.proveedor.nombre}</Badge>}
           </div>
         </button>
       ))}
@@ -540,6 +537,8 @@ function TablaTipo({
   esAdmin: boolean;
 }) {
   const [tallaSel, setTallaSel] = useState<string | null>(null);
+  // Foto ampliada al tocar la miniatura de un producto.
+  const [fotoGrande, setFotoGrande] = useState<Producto | null>(null);
 
   useEffect(() => {
     setTallaSel(null);
@@ -620,6 +619,24 @@ function TablaTipo({
           {renderRows.map((p) => (
             <tr key={p.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
               <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-slate-500">
+                <span className="mr-2 inline-block h-8 w-8 shrink-0 overflow-hidden rounded bg-slate-100 align-middle">
+                  {p.foto_url && (
+                    <button
+                      type="button"
+                      onClick={() => setFotoGrande(p)}
+                      title="Ver foto"
+                      className="block h-full w-full"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={driveImageUrl(p.foto_url, 100) ?? p.foto_url}
+                        alt={p.nombre}
+                        loading="lazy"
+                        className="h-full w-full object-cover object-top"
+                      />
+                    </button>
+                  )}
+                </span>
                 {esAdmin ? (
                   <a
                     href={`/bitacora?tab=iet&producto=${p.id}`}
@@ -662,6 +679,19 @@ function TablaTipo({
           ))}
         </tbody>
       </table>
+      <Modal open={fotoGrande !== null} onClose={() => setFotoGrande(null)} title={fotoGrande?.nombre ?? "Foto"}>
+        {fotoGrande?.foto_url && (
+          <div className="space-y-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={driveImageUrl(fotoGrande.foto_url, 1200) ?? fotoGrande.foto_url}
+              alt={fotoGrande.nombre}
+              className="mx-auto max-h-[70vh] rounded-lg object-contain"
+            />
+            <p className="text-center font-mono text-xs text-slate-500">{fotoGrande.imei}</p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

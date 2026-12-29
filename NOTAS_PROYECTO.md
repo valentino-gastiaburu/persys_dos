@@ -1069,3 +1069,36 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - **Público, sin clave** (decisión del usuario) → no devuelve datos de clientas (nombres, teléfonos, DNI).
   Límite de 10 solicitudes/hora en total (en memoria de la instancia, best-effort en serverless).
 - Pensado para que un Claude programado lo lea 1 vez al día. Si algún día se quiere clave, agregarla en la ruta.
+
+## Productos Gamarra — carga del 29/dic/2026 y códigos a revisar
+
+- Se cargaron **283 productos Gamarra** (todos los códigos que empiezan con `20`, tomados del Excel "Base de datos Persys",
+  hoja `PRODUCTOS`): 42 ya existían (se marcaron Gamarra) y 241 se crearon. Todos con `es_dropship = true`, `tipo_talla = ABC`
+  (todas las tallas) y stock 0. Precio referencial 0 (el Excel no trae precios de esos productos).
+- Fotos: solo **enlaces** a las imágenes que ya están en el Drive de Peri (hojas `IMEI_Links` y `MAPEO_IMAGENES`);
+  no se subió ni copió nada. Formato `https://drive.google.com/uc?id=<id>&export=view`. A los 42 que ya existían solo se les puso
+  foto si no tenían.
+- Los códigos se normalizan **sin espacios y en mayúsculas**. Códigos corregidos al cargar (revisar con la dueña):
+  | En el Excel | Quedó como | Motivo |
+  |---|---|---|
+  | `2027ro` | `2027RO` | minúsculas |
+  | `2024 RJ` | `2024RJ` | espacio |
+  | `2028mar` | `2028MAR` | minúsculas |
+  | `2034` | `2034CE` | faltaba el color; la descripción dice "celeste" (CE) — **suposición** |
+  | `2031RJe` | `2031RJ` | letra "e" de más; la descripción dice "rojo" — **suposición** |
+- A revisar (problemas de códigos detectados en el Excel):
+  - Sin foto: `2028AM`, `2015AM`.
+  - `2007MO` tiene **dos fotos distintas** en `IMEI_Links` (se usó la primera).
+  - Fotos sin producto en la hoja `PRODUCTOS`: `204MZ` (¿sería `2004MZ`?) y `2002ABR`.
+  - No se encontraron códigos repetidos tras normalizar, ni dos códigos con el mismo estilo y la misma descripción.
+  - Nombres con errores de tipeo que se dejaron tal cual: "VERTIDO CELESTE", "VESTIOD DE GALA", "ENTEROZO", "VESTIDOS ANARANJADO", etc.
+  - Hay estilos con colores parecidos en códigos distintos (`2025RJ`/`2025ROJ`/`2025RJB`, `2028MAR`/`2028MRR`): confirmar si son el mismo producto.
+- Quedan sin cargar los 90 códigos propios (no 20xx) que están en el Excel y no en el sistema (sin stock).
+
+## Buscador de productos por foto (29/dic/2026)
+
+- Botón "📷 Buscar por foto" en Nuevo pedido (`src/components/BuscadorImagen.tsx`): pegar/subir imagen → top 8 productos parecidos.
+- Huella = embedding CLIP (`Xenova/clip-vit-base-patch32`, q8, 512 números) calculada en el navegador con `@huggingface/transformers` (`src/lib/huellas.ts`). Modelo ~45 MB, se baja solo al usarlo y queda en caché.
+- Tabla `producto_huellas` (migración `supabase/25_producto_huellas.sql`, **hay que correrla a mano en el SQL Editor**). ~8 KB por producto.
+- `/api/huellas` (GET huellas + pendientes, PUT guardar) y `/api/imagen?url=` (proxy de fotos de Drive; solo ids de Drive).
+- Productos nuevos/foto cambiada: aparecen como "pendientes" y se indexan con el botón "Indexar ahora" del modal.

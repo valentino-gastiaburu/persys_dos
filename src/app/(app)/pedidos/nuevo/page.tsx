@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Modal, ErrorBanner } from "@/components/ui";
 import { textoDisp } from "@/lib/tallasUi";
+import { BuscadorImagen } from "@/components/BuscadorImagen";
 
 type Producto = {
   id: string;
@@ -12,6 +13,7 @@ type Producto = {
   nombre: string;
   tipo_talla?: string;
   es_dropship?: boolean;
+  foto_url?: string | null;
   // stock de ventas: [tipo de talla][nombre de talla] = unidades libres
   stock_ventas?: Record<string, Record<string, number>>;
 };
@@ -687,7 +689,10 @@ export default function NuevoPedidoPage() {
             <div ref={recuadroRef} className="flex-1 rounded-lg border border-blue-200 bg-blue-50 p-3">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
             <div className="relative md:col-span-3">
-              <span className="mb-1 block font-medium text-slate-700">Producto</span>
+              <span className="mb-1 flex items-center justify-between font-medium text-slate-700">
+                Producto
+                <BuscadorImagen productos={productos} onElegir={(p) => elegirProducto(p as Producto)} />
+              </span>
               <input
                 value={prodQ}
                 onChange={(e) => {
