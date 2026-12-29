@@ -1108,3 +1108,7 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - Columna nueva `detalles_pedido.gamarra_modo` (migración `26_gamarra_modo.sql`, correr a mano en el SQL Editor ANTES de publicar: la API de viajes la selecciona).
 - Endpoint `POST /api/viajes/[id]/gamarra-modo`; lógica en `api/viajes/[id]/route.ts` (items: `es_gamarra`, `gamarra_modo`, `pendiente_modo`, `stock_almacen`) y UI en `ViajeDetalle.tsx`. Detalle en DOCUMENTO_FUNCIONAL.md.
 - Escáner de fotos parecidas al subir foto de producto (`FotoUpload`, umbrales 86% / 95%).
+
+## Solicitudes de eliminación de productos (29/dic/2026)
+
+- Tabla `solicitudes_eliminar_producto` (migración `27_...sql`, correr a mano). Rutas: `POST /api/productos/[id]/solicitar-eliminar`, `GET /api/productos/solicitudes-eliminar`, `POST /api/productos/solicitudes-eliminar/[sid]` (aprobar/rechazar, solo admin/controller). `DELETE /api/productos/[id]` ahora solo admin/controller; lógica común en `eliminarProducto()` (`lib/productos.ts`).

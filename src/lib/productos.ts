@@ -1,3 +1,5 @@
+import type { SessionUser } from "./auth";
+import { registrarAuditoria } from "./auditoria";
 import { getSupabase } from "./supabase";
 
 // Mapa tipo_talla -> tipos de talla a los que corresponde.
@@ -439,4 +441,47 @@ export async function stockAlmacenPorLinea(
     resultado[l.id] = talla ? conteo[`${l.producto_id}|${talla}`] ?? 0 : 0;
   }
   return resultado;
+}
+
+// Elimina (oculta) un producto: estado "eliminado" + historial + bitácora. Lo usan la
+// eliminación directa de admin/controller y la aprobación de una solicitud.
+export async function eliminarProducto(
+  user: SessionUser,
+  id: string
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  const supabase = getSupabase();
+  const { data: actual } = await supabase.from("productos").select("*").eq("id", id).maybeSingle();
+  if (!actual) return { ok: false, error: "Producto no encontrado", status: 404 };
+  if (actual.estado === "eliminado") return { ok: false, error: "El producto ya fue eliminado", status: 400 };
+  if (await tienePedidos(id)) {
+    return { ok: false, error: "No se puede eliminar un producto que ya tiene pedidos realizados", status: 400 };
+  }
+  const { data: producto, error } = await supabase
+    .from("productos")
+    .update({ estado: "eliminado", actualizado_por: user.id })
+    .eq("id", id)
+    .select()
+    .single();
+  if (error || !producto) return { ok: false, error: "No se pudo eliminar el producto", status: 500 };
+
+  await registrarHistorialProducto({
+    producto_id: producto.id,
+    persona_id: user.id,
+    tipo_evento: "eliminacion",
+    campos_editados: ["imei", "nombre", "tipo_talla", "imagen", "precio_referencial"],
+    imei: producto.imei,
+    nombre: producto.nombre,
+    tipo_talla: producto.tipo_talla,
+    foto_url: producto.foto_url,
+    precio_referencial: producto.precio_referencial,
+  });
+  await registrarAuditoria({
+    user,
+    entidad: "producto",
+    entidad_id: producto.id,
+    entidad_ref: producto.imei,
+    accion: "eliminar",
+    nota: `Eliminó el IMEI ${producto.imei} (${producto.nombre})`,
+  });
+  return { ok: true };
 }

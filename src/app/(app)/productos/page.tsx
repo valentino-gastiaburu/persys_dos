@@ -44,13 +44,90 @@ const TABS = [
 const TIPOS_TABLA = ["A", "B", "C"] as const;
 const OPCIONES_TALLA = ["A", "B", "C"] as const;
 
+type SolicitudEliminar = {
+  id: string;
+  producto_id: string;
+  motivo: string | null;
+  creado_el: string;
+  productos: { imei: string; nombre: string; foto_url: string | null } | null;
+  solicitante: { nombre: string; apellido: string | null } | null;
+};
+
+// Solicitudes de eliminación pendientes: solo las ve/resuelve admin o controller.
+// Aprobar elimina el producto en el acto.
+function SolicitudesEliminar({ onResuelta }: { onResuelta: () => void }) {
+  const [lista, setLista] = useState<SolicitudEliminar[]>([]);
+  const [trabajando, setTrabajando] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const cargar = useCallback(async () => {
+    const { data } = await api<{ solicitudes: SolicitudEliminar[] }>("/api/productos/solicitudes-eliminar");
+    setLista(data?.solicitudes ?? []);
+  }, []);
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+
+  async function resolver(id: string, accion: "aprobar" | "rechazar") {
+    setTrabajando(id);
+    setError(null);
+    const { error: e } = await api(`/api/productos/solicitudes-eliminar/${id}`, {
+      method: "POST",
+      body: JSON.stringify({ accion }),
+    });
+    setTrabajando(null);
+    if (e) setError(e);
+    await cargar();
+    if (!e) onResuelta();
+  }
+
+  if (lista.length === 0) return null;
+  return (
+    <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">
+      <h2 className="mb-2 text-sm font-semibold text-amber-900">
+        Solicitudes de eliminación pendientes ({lista.length})
+      </h2>
+      {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
+      <ul className="space-y-2">
+        {lista.map((s) => (
+          <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white px-3 py-2">
+            <div className="min-w-0 text-sm">
+              <p className="font-semibold text-slate-800">
+                {s.productos?.nombre ?? "Producto"}{" "}
+                <span className="font-mono text-xs font-normal text-slate-500">{s.productos?.imei}</span>
+              </p>
+              <p className="text-xs text-slate-500">
+                Pidió {s.solicitante ? `${s.solicitante.nombre} ${s.solicitante.apellido ?? ""}`.trim() : "—"} ·{" "}
+                {new Date(s.creado_el).toLocaleDateString("es-PE")}
+              </p>
+              {s.motivo && <p className="text-xs text-slate-700">Motivo: {s.motivo}</p>}
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" disabled={trabajando === s.id} onClick={() => resolver(s.id, "rechazar")}>
+                Rechazar
+              </Button>
+              <Button size="sm" variant="danger" disabled={trabajando === s.id} onClick={() => resolver(s.id, "aprobar")}>
+                Aprobar y eliminar
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function ProductosPage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("lista");
   const [editarProductoId, setEditarProductoId] = useState<string | null>(null);
+  const { user: sesionPag } = useSesion();
+  const puedeAprobar = sesionPag?.rol === "admin" || sesionPag?.rol === "controller";
+  const [versionLista, setVersionLista] = useState(0);
 
   return (
     <div>
       <h1 className="mb-4 text-2xl font-bold text-slate-800">Productos</h1>
+      {puedeAprobar && <SolicitudesEliminar onResuelta={() => setVersionLista((v) => v + 1)} />}
 
       <div className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -72,7 +149,7 @@ export default function ProductosPage() {
       </div>
 
       {tab === "lista" && (
-        <ListaProductos onEditar={(id) => { setEditarProductoId(id); setTab("editar"); }} />
+        <ListaProductos key={versionLista} onEditar={(id) => { setEditarProductoId(id); setTab("editar"); }} />
       )}
       {tab === "crear" && <CrearProducto onCreado={() => setTab("lista")} />}
       {tab === "editar" && <EditarProductos productoSel={editarProductoId} />}
@@ -1204,6 +1281,13 @@ function FormEditarProducto({
       C: tipos.includes("C"),
     };
   });
+  const { user: sesionEdit } = useSesion();
+  const puedeEliminar = sesionEdit?.rol === "admin" || sesionEdit?.rol === "controller";
+  const [pendienteEliminar, setPendienteEliminar] = useState(false);
+  const [modalSolicitar, setModalSolicitar] = useState(false);
+  const [motivoEliminar, setMotivoEliminar] = useState("");
+  const [enviandoSolicitud, setEnviandoSolicitud] = useState(false);
+  const [errSolicitud, setErrSolicitud] = useState<string | null>(null);
   const [dni, setDni] = useState("");
   const [errDni, setErrDni] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1213,6 +1297,33 @@ function FormEditarProducto({
   const [dniEliminar, setDniEliminar] = useState("");
   const [eliminando, setEliminando] = useState(false);
   const fotoRef = useRef<FotoUploadHandle>(null);
+
+  useEffect(() => {
+    api<{ solicitudes: { producto_id: string }[] }>("/api/productos/solicitudes-eliminar").then(({ data }) =>
+      setPendienteEliminar((data?.solicitudes ?? []).some((x) => x.producto_id === producto.id))
+    );
+  }, [producto.id]);
+
+  async function solicitarEliminacion() {
+    setErrSolicitud(null);
+    if (!motivoEliminar.trim()) {
+      setErrSolicitud("Escribe el motivo de la eliminación.");
+      return;
+    }
+    setEnviandoSolicitud(true);
+    const { error: e } = await api(`/api/productos/${producto.id}/solicitar-eliminar`, {
+      method: "POST",
+      body: JSON.stringify({ motivo: motivoEliminar.trim() }),
+    });
+    setEnviandoSolicitud(false);
+    if (e) {
+      setErrSolicitud(e);
+      return;
+    }
+    setPendienteEliminar(true);
+    setModalSolicitar(false);
+    setMotivoEliminar("");
+  }
 
   useEffect(() => {
     setNombre(producto.nombre);
@@ -1433,13 +1544,48 @@ function FormEditarProducto({
       )}
 
       <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
-        <Button variant="danger" size="sm" onClick={() => setModalEliminar(true)}>
-          Eliminar producto
-        </Button>
+        {puedeEliminar ? (
+          <Button variant="danger" size="sm" onClick={() => setModalEliminar(true)}>
+            Eliminar producto
+          </Button>
+        ) : pendienteEliminar ? (
+          <span className="max-w-xs text-xs font-medium text-amber-700">
+            Eliminación solicitada: esperando que un admin o controller la apruebe.
+          </span>
+        ) : (
+          <Button variant="danger" size="sm" onClick={() => setModalSolicitar(true)}>
+            Solicitar eliminación
+          </Button>
+        )}
         <Button onClick={guardar} disabled={loading}>
           {loading ? "Guardando..." : "Guardar cambios"}
         </Button>
       </div>
+
+      <Modal open={modalSolicitar} onClose={() => setModalSolicitar(false)} title="Solicitar eliminación">
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">
+            Un admin o controller debe aprobar la eliminación de <strong>{producto.nombre}</strong> ({producto.imei}). Apenas
+            la aprueben, el producto se elimina.
+          </p>
+          <Input
+            label="Motivo"
+            value={motivoEliminar}
+            onChange={(e) => setMotivoEliminar(e.target.value)}
+            placeholder="EJ: lo creé duplicado / el código estaba mal"
+            danger={!!errSolicitud}
+          />
+          {errSolicitud && <p className="text-xs font-medium text-red-600">{errSolicitud}</p>}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setModalSolicitar(false)}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={solicitarEliminacion} disabled={enviandoSolicitud}>
+              {enviandoSolicitud ? "Enviando..." : "Enviar solicitud"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={modalEliminar} onClose={() => setModalEliminar(false)} title="Eliminar producto">
         <div className="space-y-3">

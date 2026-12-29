@@ -6,6 +6,7 @@ import {
   syncProductoTallas,
   registrarHistorialProducto,
   tienePedidos,
+  eliminarProducto,
   TIPO_TALLA_TIPOS,
 } from "@/lib/productos";
 
@@ -164,65 +165,20 @@ export async function DELETE(
 ) {
   const { user, error } = await requireRoles(["vendedora", "agendadora", "almacen", "controller", "admin"]);
   if (error) return error;
+  // Eliminar directo solo admin/controller; el resto envía una solicitud para que la aprueben.
+  if (user.rol !== "admin" && user.rol !== "controller") {
+    return Response.json(
+      { error: "Solo un admin o controller puede eliminar productos. Envía una solicitud de eliminación." },
+      { status: 403 }
+    );
+  }
 
   const { id } = await params;
   const body = await request.json();
-  const supabase = getSupabase();
-
-  const { data: actual } = await supabase
-    .from("productos")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-  if (!actual) {
-    return Response.json({ error: "Producto no encontrado" }, { status: 404 });
-  }
-  if (actual.estado === "eliminado") {
-    return Response.json({ error: "El producto ya fue eliminado" }, { status: 400 });
-  }
   if (!body.dniConfirmacion || String(body.dniConfirmacion) !== user.dni) {
-    return Response.json(
-      { error: "Escribe tu DNI para confirmar la eliminación" },
-      { status: 400 }
-    );
+    return Response.json({ error: "Escribe tu DNI para confirmar la eliminación" }, { status: 400 });
   }
-  if (await tienePedidos(id)) {
-    return Response.json(
-      { error: "No se puede eliminar un producto que ya tiene pedidos realizados" },
-      { status: 400 }
-    );
-  }
-
-  const { data: producto, error: updateError } = await supabase
-    .from("productos")
-    .update({ estado: "eliminado", actualizado_por: user.id })
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (updateError || !producto) {
-    return Response.json({ error: "No se pudo eliminar el producto" }, { status: 500 });
-  }
-
-  await registrarHistorialProducto({
-    producto_id: producto.id,
-    persona_id: user.id,
-    tipo_evento: "eliminacion",
-    campos_editados: ["imei", "nombre", "tipo_talla", "imagen", "precio_referencial"],
-    imei: producto.imei,
-    nombre: producto.nombre,
-    tipo_talla: producto.tipo_talla,
-    foto_url: producto.foto_url,
-    precio_referencial: producto.precio_referencial,
-  });
-  await registrarAuditoria({
-    user,
-    entidad: "producto",
-    entidad_id: producto.id,
-    entidad_ref: producto.imei,
-    accion: "eliminar",
-    nota: `Eliminó el IMEI ${producto.imei} (${producto.nombre})`,
-  });
-
+  const r = await eliminarProducto(user, id);
+  if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
   return Response.json({ ok: true });
 }

@@ -444,3 +444,10 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 - Mientras una línea con stock esté **sin decidir**, el viaje no se puede marcar como alistado. Solo se decide/cambia con el viaje `programado`; no se puede pasar a "directo" si ya hay unidades alistadas.
 - Se guarda en `detalles_pedido.gamarra_modo` (`directo` | `alistar` | NULL), migración `supabase/26_gamarra_modo.sql`. Viajes ya alistados/enviados con NULL se tratan como directo (o alistar si tienen unidades).
 - Editar las líneas de un viaje (reemplazo total) reinicia la decisión.
+
+## Eliminar productos: solicitud y aprobación
+
+- Un producto solo se elimina (se oculta: `estado = eliminado`, con historial y bitácora) con aprobación de **admin o controller**, y solo si **no tiene pedidos activos**.
+- Vendedora/agendadora/almacén: en Editar producto aparece **"Solicitar eliminación"** (motivo obligatorio). Mientras esté pendiente se avisa "esperando aprobación" y no se puede duplicar.
+- Admin/controller: ven arriba en Productos el cuadro **"Solicitudes de eliminación pendientes"** con el producto, quién lo pidió y el motivo, y botones **Rechazar** / **Aprobar y eliminar** (al aprobar se elimina en el acto). También pueden eliminar directo (con su DNI).
+- Tabla `solicitudes_eliminar_producto` (migración `supabase/27_solicitudes_eliminar_producto.sql`).
