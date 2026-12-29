@@ -67,7 +67,7 @@ export async function GET(
   const { data: vpus } = await supabase
     .from("viaje_producto_unicos")
     .select(
-      "estado, fecha_alistado, viajes!viaje_producto_unicos_viaje_id_fkey(codigo, estado, tipo, fecha, pedidos!viajes_pedido_id_fkey(codigo, estado, cliente_id))"
+      "estado, fecha_alistado, viajes!viaje_producto_unicos_viaje_id_fkey(codigo, estado, tipo, fecha, pedidos!viajes_pedido_id_fkey(codigo, estado, cliente_id, vendedora:usuarios!pedidos_vendedora_1_id_fkey(nombre, apellido)))"
     )
     .eq("producto_unico_id", u.id)
     .order("fecha_alistado", { ascending: false });
@@ -76,6 +76,7 @@ export async function GET(
     pedido: string;
     pedido_estado: string;
     cliente: string | null;
+    vendedora: string | null;
     viaje: string;
     viaje_estado: string;
     viaje_tipo: string;
@@ -89,7 +90,12 @@ export async function GET(
       estado: string;
       tipo: string;
       fecha: string | null;
-      pedidos: { codigo: string; estado: string; cliente_id: string | null } | null;
+      pedidos: {
+        codigo: string;
+        estado: string;
+        cliente_id: string | null;
+        vendedora: { nombre: string | null; apellido: string | null } | { nombre: string | null; apellido: string | null }[] | null;
+      } | null;
     } | null;
     if (v) {
       let cliente: string | null = null;
@@ -105,6 +111,9 @@ export async function GET(
         pedido: v.pedidos?.codigo ?? "—",
         pedido_estado: v.pedidos?.estado ?? "—",
         cliente,
+        vendedora: nombreCliente(
+          Array.isArray(v.pedidos?.vendedora) ? v.pedidos?.vendedora[0] : v.pedidos?.vendedora
+        ),
         viaje: v.codigo,
         viaje_estado: v.estado,
         viaje_tipo: v.tipo,

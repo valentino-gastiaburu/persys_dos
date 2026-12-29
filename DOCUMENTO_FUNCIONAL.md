@@ -118,14 +118,21 @@
   en "Pendientes a regresar al stock"); no se registra kardex porque nunca hubo salida.
 - **`devuelto` (pedido):** lo asigna el escáner de almacén. Si se escanea (en **Escanear**
   o en **Conteo**) una unidad que figura como **enviada** (`en_viaje`), se muestra el
-  pedido y la fecha del viaje y aparece **"Regresar al stock"**
+  pedido y la fecha del viaje y aparece **"Regresar al stock"** (también para unidades
+  `almacen_espera`, que se liberan del viaje sin kardex, y `entregado`).
+  En **Conteo** las prendas "fuera de lugar" van arriba de la lista; al tocar una se abre
+  un cuadro con el **código del pedido, la fecha de entrega, quién lo vendió**, el cliente
+  y el viaje, y ahí está el botón "Regresar al stock". Cada prenda cuenta una sola vez
   (`POST /api/escanear/[codigo]/retornar`, roles almacen/controller/admin): la unidad
   vuelve a `en_almacen` (kardex de entrada + historial), su VPU queda `devuelto` y el
   pedido pasa a `devuelto` (salvo que ya esté cancelado). Tras regresar sale un **aviso**
   (cuadro "Avisar a la vendedora"): según el pedido el cliente pidió esa prenda; si se
   acordó que ya no la querrá hay que modificar el pedido; indica el **nombre de la
   vendedora que hizo la venta** (`vendedora_1_id`) para que le avisen, la **fecha de
-  envío** y el **código del pedido**. Es un estado manual: el
+  envío** y el **código del pedido**. **Excepción:** si el pedido ya refleja la devolución
+  (la unidad es de un viaje de recojo, o su línea ya fue modificada/ocultada o tiene menos
+  cantidad que unidades asignadas) el regreso es lo esperado: no hay aviso y el pedido no
+  se marca `devuelto`. Es un estado manual: el
   recálculo por viajes (`syncEstadoPedidoPorViajes`) no lo pisa. Las demás unidades del
   pedido siguen enviadas hasta que se escaneen igual. Los pagos no se tocan.
 - `cerrado` existe en el enum pero **ningún flujo lo asigna aún** (pendiente de definir).

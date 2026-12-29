@@ -489,3 +489,30 @@ export async function recalcularEstadoViaje(viajeId: string): Promise<void> {
   const nuevoEstado = await syncEstadoPedidoPorViajes(viaje.pedido_id);
   await supabase.from("pedidos").update({ estado: nuevoEstado }).eq("id", viaje.pedido_id);
 }
+
+// Marca el viaje de recojo como terminado (devolución completa) y sincroniza
+// el estado del pedido según las entregas restantes.
+export async function finalizarRecojo(viaje: { id: string; pedido_id: string | null }) {
+  const supabase = getSupabase();
+  await supabase
+    .from("viajes")
+    .update({ estado: "terminado", fecha_devolucion: new Date().toISOString() })
+    .eq("id", viaje.id);
+  if (viaje.pedido_id) {
+    await supabase
+      .from("detalles_pedido")
+      .update({ estado: "devuelto" })
+      .eq("viaje_id", viaje.id)
+      .eq("estado", "pendiente_devolucion");
+    // Paridad con el PATCH: persiste el estado del pedido. El resultado de
+    // syncEstadoPedidoPorViajes antes se descartaba, así que el pedido quedaba
+    // congelado en "esperando_devolucion" aunque el recojo ya estuviera terminado.
+    // (El monto no cambia aquí: la devolución ya se restó del viaje de entrega
+    //  origen al crear el recojo.)
+    const nuevoEstadoPedido = await syncEstadoPedidoPorViajes(viaje.pedido_id);
+    await supabase
+      .from("pedidos")
+      .update({ estado: nuevoEstadoPedido })
+      .eq("id", viaje.pedido_id);
+  }
+}

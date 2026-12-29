@@ -2,14 +2,31 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { registrarHistorialPedido } from "@/lib/pedidos";
+import {
+  registrarHistorialPedido,
+  recalcularEstadoViaje,
+  finalizarRecojo,
+} from "@/lib/pedidos";
 
 const HEX8 = /^[0-9a-f]{8}$/;
 
+type ViajeRef = {
+  id: string;
+  codigo: string;
+  pedido_id: string;
+  fecha: string | null;
+  tipo: string;
+};
+
 // POST /api/escanear/[codigo]/retornar
-// Desde la pantalla de escaneo: una unidad que figura como ENVIADA (en_viaje) y
-// que físicamente está en almacén vuelve al stock, y el pedido al que pertenecía
-// pasa a "devuelto".
+// Desde Escanear / Conteo: una unidad que físicamente está en almacén pero que el
+// sistema da por apartada (almacen_espera), enviada (en_viaje) o entregada vuelve
+// al stock.
+//  - almacen_espera: se libera del viaje (sin kardex: nunca salió). El viaje se
+//    recalcula (puede volver a "programado").
+//  - en_viaje / entregado: entrada de kardex. Si el pedido ya refleja la devolución
+//    (viaje de recojo, o línea ya modificada) es lo esperado: sin aviso. Si no, el
+//    pedido pasa a "devuelto" y se avisa a la vendedora para que lo modifique.
 export async function POST(
   _request: NextRequest,
   { params }: { params: Promise<{ codigo: string }> }
@@ -31,30 +48,53 @@ export async function POST(
     .eq("codigo_qr", codigo)
     .maybeSingle();
   if (!u) return Response.json({ error: "No existe un producto con ese QR" }, { status: 404 });
-  if (u.estado !== "en_viaje") {
+  if (!["almacen_espera", "en_viaje", "entregado"].includes(u.estado)) {
     return Response.json(
-      { error: "Solo se pueden regresar al stock unidades que figuran como enviadas" },
+      { error: "Solo se pueden regresar al stock unidades apartadas, enviadas o entregadas" },
       { status: 400 }
     );
   }
+  const salioDeAlmacen = u.estado === "en_viaje" || u.estado === "entregado";
 
-  // Asignación vigente (VPU no devuelto) → viaje y pedido
-  const { data: vpus } = await supabase
+  // Asignaciones vigentes (VPU no devuelto). Si hay una de recojo, esa manda.
+  const { data: vpusRaw } = await supabase
     .from("viaje_producto_unicos")
-    .select("id, viaje_id, detalle_pedido_id, estado, fecha_alistado")
+    .select(
+      "id, viaje_id, detalle_pedido_id, estado, fecha_alistado, viajes!viaje_producto_unicos_viaje_id_fkey(id, codigo, pedido_id, fecha, tipo)"
+    )
     .eq("producto_unico_id", u.id)
     .neq("estado", "devuelto")
     .order("fecha_alistado", { ascending: false });
-  const vpu = (vpus ?? [])[0] ?? null;
+  const vpus = (vpusRaw ?? []).map((v) => ({
+    id: v.id as string,
+    viaje_id: v.viaje_id as string,
+    detalle_pedido_id: v.detalle_pedido_id as string | null,
+    viaje: (Array.isArray(v.viajes) ? v.viajes[0] : v.viajes) as unknown as ViajeRef | null,
+  }));
+  const vpu = vpus.find((v) => v.viaje?.tipo === "recojo") ?? vpus[0] ?? null;
+  const viaje = vpu?.viaje ?? null;
 
-  let viaje: { id: string; codigo: string; pedido_id: string; fecha: string | null } | null = null;
-  if (vpu) {
-    const { data: v } = await supabase
-      .from("viajes")
-      .select("id, codigo, pedido_id, fecha")
-      .eq("id", vpu.viaje_id)
+  // ¿El pedido ya refleja esta devolución? (viaje de recojo, o línea ya modificada:
+  // oculta/devuelta, desvinculada del viaje o con menos cantidad que unidades asignadas)
+  let yaModificado = viaje?.tipo === "recojo";
+  if (!yaModificado && vpu?.detalle_pedido_id) {
+    const { data: det } = await supabase
+      .from("detalles_pedido")
+      .select("estado, cantidad, viaje_id")
+      .eq("id", vpu.detalle_pedido_id)
       .maybeSingle();
-    viaje = v;
+    if (det) {
+      const { count: activas } = await supabase
+        .from("viaje_producto_unicos")
+        .select("id", { count: "exact", head: true })
+        .eq("detalle_pedido_id", vpu.detalle_pedido_id)
+        .eq("viaje_id", vpu.viaje_id)
+        .neq("estado", "devuelto");
+      yaModificado =
+        det.estado !== "activo" ||
+        det.viaje_id !== vpu.viaje_id ||
+        (activas ?? 0) > Number(det.cantidad);
+    }
   }
 
   // 1. La unidad vuelve a almacén
@@ -68,17 +108,19 @@ export async function POST(
     await supabase.from("viaje_producto_unicos").update({ estado: "devuelto" }).eq("id", vpu.id);
   }
 
-  // 2. Kardex (el envío registró una salida) e historial de la unidad
-  await supabase.from("movimientos_stock").insert({
-    tipo: "entrada",
-    producto_id: u.producto_id,
-    talla_id: u.talla_id,
-    cantidad: 1,
-    referencia_tipo: viaje ? "viaje" : "ajuste",
-    referencia_id: viaje?.id ?? null,
-    persona_id: user.id,
-    nota: `Regresada al stock desde el escáner (${codigo})${viaje ? ` — viaje ${viaje.codigo}` : ""}`,
-  });
+  // 2. Kardex (solo si había salido) e historial de la unidad
+  if (salioDeAlmacen) {
+    await supabase.from("movimientos_stock").insert({
+      tipo: "entrada",
+      producto_id: u.producto_id,
+      talla_id: u.talla_id,
+      cantidad: 1,
+      referencia_tipo: viaje ? "viaje" : "ajuste",
+      referencia_id: viaje?.id ?? null,
+      persona_id: user.id,
+      nota: `Regresada al stock desde el escáner (${codigo})${viaje ? ` — viaje ${viaje.codigo}` : ""}`,
+    });
+  }
   await supabase.from("historial_producto_unicos").insert({
     producto_unico_id: u.id,
     evento: "devuelto",
@@ -86,14 +128,16 @@ export async function POST(
     viaje_id: viaje?.id ?? null,
     detalle_pedido_id: vpu?.detalle_pedido_id ?? null,
     persona_id: user.id,
-    nota: "Regresada al almacén desde el escáner (figuraba como enviada)",
+    nota: `Regresada al almacén desde el escáner (figuraba como ${u.estado})`,
   });
 
-  // 3. El pedido pasa a "devuelto" (si no estaba cancelado o ya devuelto)
+  // 3. Efecto sobre el viaje y el pedido
   let pedidoCodigo: string | null = null;
   let pedidoDevuelto = false;
   let vendedora: string | null = null;
   let cliente: string | null = null;
+  let aviso = false;
+
   if (viaje) {
     const { data: pedido } = await supabase
       .from("pedidos")
@@ -110,7 +154,19 @@ export async function POST(
       };
       vendedora = nom(pedido.vendedora);
       cliente = nom(pedido.clientes);
-      if (pedido.estado !== "cancelado" && pedido.estado !== "devuelto") {
+
+      if (u.estado === "almacen_espera") {
+        // Liberada antes de salir: el viaje se recalcula (alistado → programado si falta).
+        if (viaje.tipo === "entrega") await recalcularEstadoViaje(viaje.id);
+      } else if (viaje.tipo === "recojo") {
+        // Devolución esperada: si era la última pendiente, el recojo termina.
+        const { count: pendientes } = await supabase
+          .from("viaje_producto_unicos")
+          .select("id", { count: "exact", head: true })
+          .eq("viaje_id", viaje.id)
+          .eq("estado", "pendiente");
+        if ((pendientes ?? 0) === 0) await finalizarRecojo(viaje);
+      } else if (!yaModificado && pedido.estado !== "cancelado" && pedido.estado !== "devuelto") {
         await supabase.from("pedidos").update({ estado: "devuelto" }).eq("id", pedido.id);
         await registrarHistorialPedido({
           pedido_id: pedido.id,
@@ -121,6 +177,7 @@ export async function POST(
         });
         pedidoDevuelto = true;
       }
+      aviso = salioDeAlmacen && viaje.tipo === "entrega" && !yaModificado;
     }
   }
 
@@ -131,7 +188,7 @@ export async function POST(
     entidad_ref: codigo,
     accion: "devolver",
     campo: "estado",
-    valor_anterior: "en_viaje",
+    valor_anterior: u.estado,
     valor_nuevo: "en_almacen",
     nota: `Regresó ${codigo} al stock desde el escáner${pedidoCodigo ? ` (pedido ${pedidoCodigo}${pedidoDevuelto ? " → devuelto" : ""})` : ""}`,
   });
@@ -140,6 +197,7 @@ export async function POST(
     ok: true,
     pedido: pedidoCodigo,
     pedido_devuelto: pedidoDevuelto,
+    aviso,
     vendedora,
     cliente,
     fecha: viaje?.fecha ?? null,

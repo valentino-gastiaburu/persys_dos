@@ -24,6 +24,7 @@ type Asignacion = {
   pedido: string;
   pedido_estado: string;
   cliente: string | null;
+  vendedora?: string | null;
   viaje: string;
   viaje_estado: string;
   viaje_tipo: string;
@@ -202,12 +203,18 @@ export default function EscanerAlmacen() {
     if (!info || !info.existe) return;
     const ped = info.asignacion?.pedido;
     const ok = window.confirm(
-      `¿Regresar esta prenda al stock?${ped ? ` El pedido ${ped} pasará a "Devuelto".` : ""}`
+      `¿Regresar esta prenda al stock?${
+        !ped
+          ? ""
+          : info.situacion === "reservado"
+            ? ` Se liberará del pedido ${ped}.`
+            : ` Si el pedido ${ped} aún no fue modificado, pasará a "Devuelto".`
+      }`
     );
     if (!ok) return;
     setRetornando(true);
     setError(null);
-    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(
+    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; aviso: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(
       `/api/escanear/${info.codigo}/retornar`,
       { method: "POST" }
     );
@@ -217,7 +224,7 @@ export default function EscanerAlmacen() {
       return;
     }
     setInfo(null);
-    if (data.pedido) {
+    if (data.pedido && data.aviso) {
       setAviso({
         pedido: data.pedido,
         vendedora: data.vendedora,
@@ -383,11 +390,22 @@ function ResultadoExiste({
         </div>
       </div>
 
-      {situacion === "enviado" && (
+      {(situacion === "enviado" || situacion === "reservado" || situacion === "entregado") && (
         <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">
+          {asignacion && (
+            <p className="text-sm text-slate-700">
+              Pedido <span className="font-mono font-semibold">{asignacion.pedido}</span>
+              {asignacion.fecha ? ` · entrega ${fechaCorta(asignacion.fecha)}` : ""}
+              {asignacion.vendedora ? ` · vendió ${asignacion.vendedora}` : ""}
+            </p>
+          )}
           <p className="text-sm text-slate-600">
             ¿La prenda está de vuelta en el almacén? Puedes regresarla al stock
-            {asignacion ? `; el pedido ${asignacion.pedido} pasará a "Devuelto".` : "."}
+            {!asignacion
+              ? "."
+              : situacion === "reservado"
+                ? `; se liberará del pedido ${asignacion.pedido}.`
+                : `; si el pedido ${asignacion.pedido} aún no fue modificado, pasará a "Devuelto".`}
           </p>
           <Button variant="success" className="w-full" disabled={retornando} onClick={onRetornar}>
             {retornando ? "Regresando..." : "Regresar al stock"}

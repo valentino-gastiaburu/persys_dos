@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
-import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
+import { Button, Input, Spinner, ErrorBanner, Modal } from "@/components/ui";
 import ProductoCombobox from "@/components/ProductoCombobox";
 import CrearUnidad, { type Creada } from "@/components/CrearUnidad";
 import AvisoDevolucion, { type AvisoDevolucionData } from "@/components/AvisoDevolucion";
@@ -85,6 +85,17 @@ function mapUnidades(rows: unknown[]): Unidad[] {
   });
 }
 
+type DetalleAsignacion = {
+  pedido: string;
+  pedido_estado: string;
+  cliente: string | null;
+  vendedora: string | null;
+  viaje: string;
+  viaje_estado: string;
+  viaje_tipo: string;
+  fecha: string | null;
+};
+
 function fechaCorta(f: string) {
   const [y, m, d] = f.split("-");
   return y && m && d ? `${d}/${m}/${y}` : f;
@@ -100,15 +111,9 @@ function rebuild(list: Escaneo[], mapU: Map<string, Unidad>): Escaneo[] {
   for (const s of list) {
     const u = mapU.get(s.codigo);
     if (!u) continue;
-    let res: Resultado;
-    if (u.estado !== "en_almacen") {
-      res = "fuera";
-    } else if (vistos.has(s.codigo)) {
-      continue;
-    } else {
-      vistos.add(s.codigo);
-      res = "ok";
-    }
+    if (vistos.has(s.codigo)) continue; // una prenda cuenta una sola vez
+    vistos.add(s.codigo);
+    const res: Resultado = u.estado !== "en_almacen" ? "fuera" : "ok";
     out.push({
       ...s,
       res,
@@ -497,6 +502,10 @@ export default function ConteoAlmacen() {
     }
 
     if (u.estado !== "en_almacen") {
+      if (escaneadosRef.current.some((e) => e.codigo === codigo)) {
+        mostrarFlash("warn", `Ya escaneado (no se cuenta dos veces): ${codigo} — ${u.imei} (${u.talla})`);
+        return;
+      }
       agregar({
         key: genKey(),
         codigo,
@@ -543,17 +552,32 @@ export default function ConteoAlmacen() {
   }
 
   const [retornando, setRetornando] = useState<string | null>(null);
+  // Detalle de una prenda "fuera de lugar" (cuadro que se abre al tocar la fila).
+  const [detalle, setDetalle] = useState<{
+    e: Escaneo;
+    cargando: boolean;
+    error: string | null;
+    asig: DetalleAsignacion | null;
+  } | null>(null);
+
+  async function abrirDetalle(e: Escaneo) {
+    setDetalle({ e, cargando: true, error: null, asig: null });
+    const { data, error: err } = await api<{ asignacion: DetalleAsignacion | null }>(
+      `/api/escanear/${e.codigo}`
+    );
+    setDetalle((d) =>
+      d && d.e.key === e.key
+        ? { ...d, cargando: false, error: err, asig: data?.asignacion ?? null }
+        : d
+    );
+  }
   const [aviso, setAviso] = useState<AvisoDevolucionData | null>(null);
 
   // Prenda que figuraba como enviada pero está físicamente en almacén: vuelve al
   // stock (y su pedido pasa a "devuelto"); en el conteo pasa a contarse como OK.
   async function retornar(e: Escaneo) {
-    const ok = window.confirm(
-      `¿Regresar ${e.imei ?? e.codigo} (${e.talla ?? ""}) al stock?${e.pedido ? ` El pedido ${e.pedido} pasará a "Devuelto".` : ""}`
-    );
-    if (!ok) return;
     setRetornando(e.key);
-    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(`/api/escanear/${e.codigo}/retornar`, {
+    const { data, error: err } = await api<{ pedido: string | null; pedido_devuelto: boolean; aviso: boolean; vendedora: string | null; cliente: string | null; fecha: string | null }>(`/api/escanear/${e.codigo}/retornar`, {
       method: "POST",
     });
     setRetornando(null);
@@ -562,7 +586,8 @@ export default function ConteoAlmacen() {
       return;
     }
     setError(null);
-    if (data?.pedido) {
+    setDetalle(null);
+    if (data?.pedido && data.aviso) {
       setAviso({
         pedido: data.pedido,
         vendedora: data.vendedora,
@@ -639,6 +664,91 @@ export default function ConteoAlmacen() {
   return (
     <div className="space-y-4">
       <AvisoDevolucion aviso={aviso} onClose={() => setAviso(null)} />
+      <Modal
+        open={detalle !== null}
+        onClose={() => setDetalle(null)}
+        title="Prenda fuera de lugar"
+        footer={
+          detalle && ["en_viaje", "almacen_espera", "entregado"].includes(detalle.e.estado ?? "") ? (
+            <>
+              <Button variant="secondary" onClick={() => setDetalle(null)}>
+                Cerrar
+              </Button>
+              <Button
+                variant="success"
+                disabled={retornando !== null || detalle.cargando}
+                onClick={() => void retornar(detalle.e)}
+              >
+                {retornando ? "Regresando..." : "Regresar al stock"}
+              </Button>
+            </>
+          ) : (
+            <Button variant="secondary" onClick={() => setDetalle(null)}>
+              Cerrar
+            </Button>
+          )
+        }
+      >
+        {detalle && (
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-800">{detalle.e.nombre ?? "—"}</p>
+              <p>
+                <span className="font-mono">{detalle.e.imei ?? "—"}</span> · Talla {detalle.e.talla ?? "—"}
+              </p>
+              <p className="text-xs text-slate-400">QR {detalle.e.codigo}</p>
+            </div>
+            <p>
+              En el sistema figura como{" "}
+              <span className="font-semibold text-red-700">
+                {ESTADO_LABEL[detalle.e.estado ?? ""] ?? detalle.e.estado}
+              </span>
+              , pero la tienes físicamente en el almacén.
+            </p>
+            {detalle.cargando && <Spinner label="Buscando el pedido..." />}
+            <ErrorBanner message={detalle.error} />
+            {!detalle.cargando && !detalle.error && !detalle.asig && (
+              <p className="text-slate-500">No tiene un pedido asignado.</p>
+            )}
+            {detalle.asig && (
+              <dl className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3">
+                <div>
+                  <dt className="text-xs text-slate-500">Código del pedido</dt>
+                  <dd className="font-mono text-base font-semibold">{detalle.asig.pedido}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Fecha de entrega</dt>
+                  <dd className="font-semibold">
+                    {detalle.asig.fecha ? fechaCorta(detalle.asig.fecha) : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Lo vendió</dt>
+                  <dd className="font-semibold">{detalle.asig.vendedora ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Cliente</dt>
+                  <dd className="font-semibold">{detalle.asig.cliente ?? "—"}</dd>
+                </div>
+                <div className="col-span-2 text-xs text-slate-500">
+                  Viaje {detalle.asig.viaje} ({detalle.asig.viaje_tipo}, {detalle.asig.viaje_estado}) · pedido{" "}
+                  {detalle.asig.pedido_estado}
+                </div>
+              </dl>
+            )}
+            {detalle.e.estado === "almacen_espera" ? (
+              <p className="text-xs text-slate-500">
+                Al regresarla se libera del pedido; el viaje queda con una prenda por alistar.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500">
+                Al regresarla, si el pedido aún no fue modificado pasará a &quot;Devuelto&quot; y se te dirá a
+                quién avisar.
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
       {toast && (
         <div
           key={toast.id}
@@ -950,8 +1060,18 @@ export default function ConteoAlmacen() {
                 </p>
               ) : (
                 <ul className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
+                  {rojas.length > 0 && (
+                    <li className="bg-red-100 px-3 py-1.5 text-xs font-semibold text-red-800">
+                      Fuera de lugar ({rojas.length}) — el sistema no las tiene en almacén; toca
+                      cada una para ver el detalle y regresarla al stock
+                    </li>
+                  )}
                   {rojas.map((e) => (
-                    <li key={e.key} className="border-l-4 border-red-500 bg-red-50/60 px-3 py-2 text-sm">
+                    <li
+                      key={e.key}
+                      onClick={() => void abrirDetalle(e)}
+                      className="cursor-pointer border-l-4 border-red-500 bg-red-50/60 px-3 py-2 text-sm hover:bg-red-100/70"
+                    >
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="font-semibold text-red-700">
                           No debería estar: {ESTADO_LABEL[e.estado ?? ""] ?? e.estado}
@@ -962,24 +1082,16 @@ export default function ConteoAlmacen() {
                             {e.fecha && <> · {fechaCorta(e.fecha)}</>}
                           </span>
                         )}
-                        <div className="ml-auto flex items-center gap-3">
-                          {e.estado === "en_viaje" && (
-                            <button
-                              onClick={() => void retornar(e)}
-                              disabled={retornando === e.key}
-                              className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              {retornando === e.key ? "Regresando..." : "Regresar al stock"}
-                            </button>
-                          )}
-                          <button
-                            onClick={() => quitar(e.key)}
-                            className="text-xs text-slate-400 hover:text-red-700"
-                            title="Quitar"
-                          >
-                            quitar
-                          </button>
-                        </div>
+                        <button
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            quitar(e.key);
+                          }}
+                          className="ml-auto text-xs text-slate-400 hover:text-red-700"
+                          title="Quitar"
+                        >
+                          quitar
+                        </button>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-red-600">
                         <span className="font-mono">{e.codigo}</span>
