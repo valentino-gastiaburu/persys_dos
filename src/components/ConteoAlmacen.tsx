@@ -7,6 +7,7 @@ import ProductoCombobox from "@/components/ProductoCombobox";
 import CrearUnidad, { type Creada } from "@/components/CrearUnidad";
 import AvisoDevolucion, { type AvisoDevolucionData } from "@/components/AvisoDevolucion";
 import QrScanner from "qr-scanner";
+import { descargarReporteConteo } from "@/lib/reporteConteo";
 
 const STORAGE_KEY = "persys:conteo";
 const HEX8 = /^[0-9a-f]{8}$/;
@@ -36,6 +37,8 @@ type Escaneo = {
   pedido?: string;
   viaje?: string;
   fecha?: string;
+  // Cómo entró al stock durante este conteo (solo para el reporte).
+  origen?: "creada" | "regresada";
   when: number;
 };
 
@@ -554,6 +557,8 @@ export default function ConteoAlmacen() {
   const [retornando, setRetornando] = useState<string | null>(null);
   // Confirmación antes de borrar el conteo en curso.
   const [confirmarNuevo, setConfirmarNuevo] = useState(false);
+  // Prenda contada (verde) abierta para ver su detalle / sacarla del conteo.
+  const [verdeSel, setVerdeSel] = useState<Escaneo | null>(null);
   // Detalle de una prenda "fuera de lugar" (cuadro que se abre al tocar la fila).
   const [detalle, setDetalle] = useState<{
     e: Escaneo;
@@ -604,7 +609,7 @@ export default function ConteoAlmacen() {
       return prev.flatMap((x) => {
         if (x.key !== e.key) return [x];
         if (yaOk) return [];
-        return [{ ...x, res: "ok" as const, estado: "en_almacen", pedido: undefined, viaje: undefined, fecha: undefined }];
+        return [{ ...x, res: "ok" as const, origen: "regresada" as const, estado: "en_almacen", pedido: undefined, viaje: undefined, fecha: undefined }];
       });
     });
     setFlash({ tipo: "ok", texto: `Regresada al stock: ${e.imei ?? e.codigo} (${e.talla ?? ""})` });
@@ -629,6 +634,7 @@ export default function ConteoAlmacen() {
         imei: creada.imei,
         nombre: creada.nombre,
         talla: creada.talla,
+        origen: "creada",
         when: Date.now(),
       },
       ...prev,
@@ -657,6 +663,54 @@ export default function ConteoAlmacen() {
     }
   }
 
+  const [generandoPdf, setGenerandoPdf] = useState(false);
+
+  async function descargarReporte() {
+    setGenerandoPdf(true);
+    try {
+      const fila = (e: Escaneo, extra?: string) => ({
+        codigo: e.codigo,
+        imei: e.imei ?? "—",
+        talla: e.talla ?? "—",
+        nombre: e.nombre ?? "—",
+        extra,
+      });
+      await descargarReporteConteo({
+        iniciadoEl,
+        filtroImei,
+        verificadas: verdes.filter((e) => !e.origen).map((e) => fila(e)),
+        agregadas: verdes
+          .filter((e) => e.origen)
+          .map((e) =>
+            fila(e, e.origen === "creada" ? "Creada en el conteo" : "Regresada al stock (estaba como enviada/reservada)")
+          ),
+        fueraDeLugar: rojas.map((e) =>
+          fila(
+            e,
+            `${ESTADO_LABEL[e.estado ?? ""] ?? e.estado ?? ""}` +
+              (e.pedido ? ` · Pedido ${e.pedido}` : "") +
+              (e.viaje ? ` · Viaje ${e.viaje}` : "") +
+              (e.fecha ? ` · ${fechaCorta(e.fecha)}` : "")
+          )
+        ),
+        noExisten: desconocidos.map((d) => ({
+          codigo: d.codigo,
+          nota: d.valido ? "No está registrado" : "No es un QR de Persys",
+        })),
+        faltan: pendientes.map((u) => ({
+          codigo: u.codigo_qr,
+          imei: u.imei,
+          talla: u.talla,
+          nombre: u.nombre,
+        })),
+      });
+    } catch {
+      setError("No se pudo generar el PDF.");
+    } finally {
+      setGenerandoPdf(false);
+    }
+  }
+
   function terminarConteo() {
     detenerScanner();
     setFlash({ tipo: "ok", texto: "Conteo terminado. Los rojos no deberían estar en stock; la izquierda muestra lo que falta." });
@@ -666,6 +720,45 @@ export default function ConteoAlmacen() {
   return (
     <div className="space-y-4">
       <AvisoDevolucion aviso={aviso} onClose={() => setAviso(null)} />
+      <Modal
+        open={verdeSel !== null}
+        onClose={() => setVerdeSel(null)}
+        title="Prenda contada"
+        footer={
+          verdeSel && (
+            <>
+              <Button variant="secondary" onClick={() => setVerdeSel(null)}>
+                Cerrar
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  quitar(verdeSel.key);
+                  setVerdeSel(null);
+                }}
+              >
+                Devolver a &quot;Stock que debería estar&quot;
+              </Button>
+            </>
+          )
+        }
+      >
+        {verdeSel && (
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-800">{verdeSel.nombre ?? "—"}</p>
+              <p>
+                <span className="font-mono">{verdeSel.imei ?? "—"}</span> · Talla {verdeSel.talla ?? "—"}
+              </p>
+              <p className="text-xs text-slate-400">QR {verdeSel.codigo}</p>
+            </div>
+            <p className="text-xs text-slate-500">
+              Si la devuelves a &quot;Stock que debería estar&quot; (columna de la izquierda), deja de contar como
+              escaneada y tendrás que escanearla otra vez. No cambia nada en el sistema.
+            </p>
+          </div>
+        )}
+      </Modal>
       <Modal
         open={confirmarNuevo}
         onClose={() => setConfirmarNuevo(false)}
@@ -710,6 +803,15 @@ export default function ConteoAlmacen() {
                 Cerrar
               </Button>
               <Button
+                variant="secondary"
+                onClick={() => {
+                  quitar(detalle.e.key);
+                  setDetalle(null);
+                }}
+              >
+                Sacar de esta lista
+              </Button>
+              <Button
                 variant="success"
                 disabled={retornando !== null || detalle.cargando}
                 onClick={() => void retornar(detalle.e)}
@@ -718,9 +820,22 @@ export default function ConteoAlmacen() {
               </Button>
             </>
           ) : (
-            <Button variant="secondary" onClick={() => setDetalle(null)}>
-              Cerrar
-            </Button>
+            detalle && (
+              <>
+                <Button variant="secondary" onClick={() => setDetalle(null)}>
+                  Cerrar
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    quitar(detalle.e.key);
+                    setDetalle(null);
+                  }}
+                >
+                  Sacar de esta lista
+                </Button>
+              </>
+            )
           )
         }
       >
@@ -771,6 +886,10 @@ export default function ConteoAlmacen() {
                 </div>
               </dl>
             )}
+            <p className="text-xs text-slate-500">
+              &quot;Sacar de esta lista&quot; solo la saca de lo escaneado en este conteo (no cambia nada en el
+              sistema); podrás escanearla otra vez.
+            </p>
             {detalle.e.estado === "almacen_espera" ? (
               <p className="text-xs text-slate-500">
                 Al regresarla se libera del pedido; el viaje queda con una prenda por alistar.
@@ -832,6 +951,14 @@ export default function ConteoAlmacen() {
           )}
           <Button variant="success" size="sm" onClick={terminarConteo}>
             Terminar
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={generandoPdf || loading}
+            onClick={() => void descargarReporte()}
+          >
+            {generandoPdf ? "Generando..." : "Descargar reporte (PDF)"}
           </Button>
           <Button
             variant="danger"
@@ -1123,16 +1250,6 @@ export default function ConteoAlmacen() {
                             {e.fecha && <> · {fechaCorta(e.fecha)}</>}
                           </span>
                         )}
-                        <button
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            quitar(e.key);
-                          }}
-                          className="ml-auto text-xs text-slate-400 hover:text-red-700"
-                          title="Quitar"
-                        >
-                          quitar
-                        </button>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-red-600">
                         <span className="font-mono">{e.codigo}</span>
@@ -1143,7 +1260,11 @@ export default function ConteoAlmacen() {
                     </li>
                   ))}
                   {verdes.map((e) => (
-                    <li key={e.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 text-sm">
+                    <li
+                      key={e.key}
+                      onClick={() => setVerdeSel(e)}
+                      className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 text-sm hover:bg-emerald-50"
+                    >
                       <span className="text-emerald-600">✓</span>
                       <span className="font-mono text-xs text-slate-400">{e.codigo}</span>
                       <span className="font-mono font-medium text-slate-700">{e.imei}</span>
@@ -1151,13 +1272,6 @@ export default function ConteoAlmacen() {
                       <span className="hidden truncate text-xs text-slate-400 sm:inline">
                         {e.nombre}
                       </span>
-                      <button
-                        onClick={() => quitar(e.key)}
-                        className="ml-auto text-xs text-slate-400 hover:text-red-600"
-                        title="Quitar"
-                      >
-                        quitar
-                      </button>
                     </li>
                   ))}
                 </ul>

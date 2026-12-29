@@ -1060,3 +1060,12 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - Filtro "Cuadrar solo un producto (IMEI)": listas y contadores solo de ese IMEI; al escanear otro producto
   avisa y no cuenta (lo ya escaneado de otros queda oculto, no se borra).
 - `procesar` lee todo por refs (stock, filtro, escaneados) para no quedar con datos viejos con la cámara abierta.
+
+## Reporte diario para Claude (`GET /api/reporte[?fecha=YYYY-MM-DD]`)
+
+- Un solo JSON de **solo lectura** (`src/app/api/reporte/route.ts`): pedidos agendados/confirmados del día y por día
+  (últimos 7), viajes vencidos sin alistar / alistados sin enviar / enviados sin terminar, pedidos abiertos con
+  saldo, stock actual y unidades nuevas, productos nuevos, pagos y bitácora del día. Día en hora de Lima.
+- **Público, sin clave** (decisión del usuario) → no devuelve datos de clientas (nombres, teléfonos, DNI).
+  Límite de 10 solicitudes/hora en total (en memoria de la instancia, best-effort en serverless).
+- Pensado para que un Claude programado lo lea 1 vez al día. Si algún día se quiere clave, agregarla en la ruta.
