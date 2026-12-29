@@ -552,6 +552,8 @@ export default function ConteoAlmacen() {
   }
 
   const [retornando, setRetornando] = useState<string | null>(null);
+  // Confirmación antes de borrar el conteo en curso.
+  const [confirmarNuevo, setConfirmarNuevo] = useState(false);
   // Detalle de una prenda "fuera de lugar" (cuadro que se abre al tocar la fila).
   const [detalle, setDetalle] = useState<{
     e: Escaneo;
@@ -664,6 +666,39 @@ export default function ConteoAlmacen() {
   return (
     <div className="space-y-4">
       <AvisoDevolucion aviso={aviso} onClose={() => setAviso(null)} />
+      <Modal
+        open={confirmarNuevo}
+        onClose={() => setConfirmarNuevo(false)}
+        title="¿Empezar un conteo nuevo?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmarNuevo(false)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmarNuevo(false);
+                nuevoConteo();
+              }}
+            >
+              Sí, borrar y empezar de nuevo
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-sm text-slate-700">
+          <p>
+            Se va a <span className="font-semibold text-red-700">borrar todo lo que escaneaste</span>:{" "}
+            {escaneados.length} prenda(s) escaneada(s)
+            {desconocidos.length > 0 ? ` y ${desconocidos.length} código(s) que no existen` : ""}. No se puede
+            deshacer.
+          </p>
+          <p className="text-slate-500">
+            Si solo quieres dejar de escanear, usa &quot;Terminar&quot;: no borra nada.
+          </p>
+        </div>
+      </Modal>
       <Modal
         open={detalle !== null}
         onClose={() => setDetalle(null)}
@@ -798,7 +833,13 @@ export default function ConteoAlmacen() {
           <Button variant="success" size="sm" onClick={terminarConteo}>
             Terminar
           </Button>
-          <Button variant="danger" size="sm" onClick={nuevoConteo}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() =>
+              escaneados.length + desconocidos.length > 0 ? setConfirmarNuevo(true) : nuevoConteo()
+            }
+          >
             Nuevo conteo
           </Button>
         </div>
