@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     .select(
       `
       *, 
-      pedidos(codigo, monto_total, estado, cliente_id, 
+      pedidos(codigo, monto_total, estado, oculto, cliente_id, 
         clientes(nombre, apellido, telefono))
     `,
       { count: "exact" }
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   const { data, count, error: err } = await query;
   if (err) return Response.json({ error: "Error de base de datos" }, { status: 500 });
 
-  const cobros = (data ?? []).map((c: any) => ({
+  const cobros = (data ?? []).filter((c: any) => !c.pedidos?.oculto).map((c: any) => ({
     ...c,
     pedido_id: c.pedidos?.id ?? c.pedido_id ?? null,
     pedido_codigo: c.pedidos?.codigo ?? null,

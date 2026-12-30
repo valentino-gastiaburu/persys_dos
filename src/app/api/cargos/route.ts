@@ -1,3 +1,4 @@
+import { idsPedidosOcultos } from "@/lib/pedidos";
 import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
@@ -60,7 +61,9 @@ export async function GET(request: NextRequest) {
   if (pedidoIdsFiltroTipo) {
     query = query.in("pedido_id", pedidoIdsFiltroTipo);
   }
-  const { data: viajes, error: viajesErr } = await query;
+  const { data: viajesBrutos, error: viajesErr } = await query;
+  const ocultos = await idsPedidosOcultos();
+  const viajes = (viajesBrutos ?? []).filter((v) => !ocultos.has(v.pedido_id));
 
   if (viajesErr) {
     return Response.json({ error: viajesErr.message }, { status: 500 });

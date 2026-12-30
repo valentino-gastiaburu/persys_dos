@@ -105,6 +105,14 @@ function FotoProducto({ item, onAbrir }: { item: Item; onAbrir: (i: Item) => voi
   );
 }
 
+// "2026-12-30" -> "miércoles 30/12/2026" (sin pasar por la zona horaria del equipo).
+function fechaViaje(f: string | null | undefined) {
+  if (!f) return null;
+  const d = new Date(f.slice(0, 10) + "T00:00:00");
+  if (isNaN(d.getTime())) return f;
+  return d.toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
 export default function ViajeDetalle() {
   const params = useParams<{ id: string }>();
   const id = params.id;
@@ -538,6 +546,11 @@ export default function ViajeDetalle() {
             <p className="mt-1 text-sm text-slate-500">
               Recojo · Pedido {pedidoCodigo ?? "—"} · {clienteNombre ?? "Sin cliente"}
             </p>
+            {viaje.fecha && (
+              <p className="mt-1 text-sm font-semibold text-slate-700">
+                📅 Fecha de recojo: <span className="capitalize">{fechaViaje(viaje.fecha)}</span>
+              </p>
+            )}
             {viaje.observaciones && (
               <p className="mt-2 inline-block rounded-lg bg-amber-50 px-3 py-1.5 text-xs italic text-amber-700">
                 📝 {viaje.observaciones}
@@ -767,6 +780,12 @@ export default function ViajeDetalle() {
             {viaje.tipo === "recojo" ? "Recojo" : "Entrega"} · Pedido {pedidoCodigo ?? "—"} ·{" "}
             {clienteNombre ?? "Sin cliente"}
           </p>
+          {viaje.fecha && (
+            <p className="mt-1 text-sm font-semibold text-slate-700">
+              📅 Fecha de {viaje.tipo === "recojo" ? "recojo" : "entrega"}:{" "}
+              <span className="capitalize">{fechaViaje(viaje.fecha)}</span>
+            </p>
+          )}
           {viaje.observaciones && (
             <p className="mt-2 inline-block rounded-lg bg-amber-50 px-3 py-1.5 text-xs italic text-amber-700">
               📝 {viaje.observaciones}
@@ -1012,19 +1031,27 @@ export default function ViajeDetalle() {
                         {item.imei ?? "—"}
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2 align-middle">
-                        <span className="text-slate-400">Sin talla</span>
+                        {item.talla_stock_nombre ? (
+                          <span className="font-medium text-slate-800">{item.talla_stock_nombre}</span>
+                        ) : (
+                          <span className="text-slate-400">Sin talla</span>
+                        )}
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2 align-middle">
                         <span className="font-semibold text-slate-800">{item.cantidad}/{item.cantidad}</span>
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2 align-middle text-slate-400">
-                        —
+                        {item.entalle ? (
+                          <span className="font-medium text-purple-700">{item.talla_vendida_nombre ?? "—"}</span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="border-r border-b border-slate-200 px-3 py-2.5 align-middle">
                         <span className="inline-flex items-center gap-1 rounded-full bg-cyan-100 px-2 py-0.5 text-xs font-semibold text-cyan-700">
                           Directo desde Gamarra · sin escaneo
                         </span>
-                        {viaje.estado === "programado" && (
+                        {viaje.estado === "programado" && (item.stock_almacen ?? 0) > 0 && (
                           <button
                             type="button"
                             onClick={() => elegirModoGamarra(item.detalle_id, "alistar")}

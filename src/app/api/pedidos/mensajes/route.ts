@@ -1,3 +1,4 @@
+import { idsPedidosOcultos } from "@/lib/pedidos";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { obtenerFechaHoyLima } from "@/lib/retraso";
@@ -20,7 +21,7 @@ export async function GET() {
   const supabase = getSupabase();
 
   // 1. Viajes de entrega de hoy (no cancelados)
-  const { data: viajes, error: viajesErr } = await supabase
+  const { data: viajesBrutos, error: viajesErr } = await supabase
     .from("viajes")
     .select("id, codigo, pedido_id, tipo, estado, fecha")
     .eq("fecha", hoy)
@@ -29,6 +30,8 @@ export async function GET() {
     .order("creado_el", { ascending: true });
 
   if (viajesErr) return Response.json({ error: "Error de base de datos" }, { status: 500 });
+  const ocultos = await idsPedidosOcultos();
+  const viajes = (viajesBrutos ?? []).filter((v) => !ocultos.has(v.pedido_id));
 
   if (!viajes || viajes.length === 0) {
     return Response.json({ fecha: hoy, visitas: [], envios: [] });

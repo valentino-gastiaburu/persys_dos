@@ -10,6 +10,7 @@ import {
   generarResumen,
   registrarHistorialPedido,
   getDetallesActivos,
+  idsPedidosOcultos,
 } from "@/lib/pedidos";
 import { validarStockLineas, stockAlmacenPorLinea } from "@/lib/productos";
 import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
@@ -367,8 +368,11 @@ export async function GET(request: NextRequest) {
   if (fecha) query = query.eq("fecha", fecha);
   if (estado) query = query.eq("estado", estado);
 
-  const { data: dataTodos, error: err } = await query.limit(200);
+  const { data: dataBruta, error: err } = await query.limit(200);
   if (err) return Response.json({ error: "Error de base de datos" }, { status: 500 });
+  // Los viajes de pedidos ocultos (antiguos) no se listan.
+  const ocultos = await idsPedidosOcultos();
+  const dataTodos = (dataBruta ?? []).filter((v: any) => !ocultos.has(v.pedido_id));
 
   // La encargada de almacén no ve los viajes solo-Gamarra sin nada en almacén (sin stock de
   // esos productos/tallas, sin decisión previa ni unidades alistadas): no pasan por ella.

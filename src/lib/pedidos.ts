@@ -516,3 +516,11 @@ export async function finalizarRecojo(viaje: { id: string; pedido_id: string | n
       .eq("id", viaje.pedido_id);
   }
 }
+
+
+// Ids de pedidos ocultos (los antiguos que ya no se muestran). Sus viajes y cobros
+// tampoco deben aparecer en listados.
+export async function idsPedidosOcultos(): Promise<Set<string>> {
+  const { data } = await getSupabase().from("pedidos").select("id").eq("oculto", true);
+  return new Set((data ?? []).map((p: { id: string }) => p.id));
+}

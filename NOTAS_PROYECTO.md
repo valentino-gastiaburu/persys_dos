@@ -1116,3 +1116,11 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 ## Permisos individuales (29/dic/2026)
 
 - `src/lib/permisos.ts` (catálogo + `tienePermiso`/`permisosDe`), tabla `permisos_usuario` (migración `28_permisos_usuario.sql`, correr a mano), API `/api/permisos` (GET/PUT, admin/controller), UI en Admin → Permisos (`PermisosPanel` en `AdminClient.tsx`; controller ve solo esa pestaña). El cambio de IMEI en productos pasó de pedir DNI a requerir el permiso `productos.cambiar_imei` + casilla de confirmación (motivo: DNI de login limitado a 8 dígitos por `maxLength` en `login/page.tsx`; Andrea Yuqui, vendedora, necesita cambiar IMEIs).
+
+## Pedidos antiguos ocultos (30/dic/2026)
+- Se marcó `pedidos.oculto = true` en los 18 pedidos creados antes del 28/12/2026 (pruebas de sep/oct). Solo se
+  tocó `oculto`: estados y stock NO cambiaron (no se cancelaron, para no mover el stock actual). Reversible
+  poniendo `oculto = false`.
+- Los pedidos ocultos no salen en pedidos, pagos, métricas ni reporte; sus viajes tampoco salen en almacén/viajes,
+  cargos ni mensajes a motorizado (helper `idsPedidosOcultos` en `src/lib/pedidos.ts`). Se sigue pudiendo entrar
+  por URL directa al detalle.
