@@ -198,15 +198,15 @@ export default function PedidosPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-2">Fecha entrega</th>
-                <th className="px-4 py-2">Pedido</th>
-                <th className="px-4 py-2">Cliente</th>
-                <th className="px-4 py-2">Resumen</th>
-                <th className="px-4 py-2">Vendedora</th>
-                <th className="px-4 py-2 text-right">Total</th>
-                <th className="px-4 py-2 text-right">Deuda</th>
-                <th className="px-4 py-2 text-center">Partes</th>
-                <th className="px-4 py-2">Estado</th>
+                <th className="px-2 py-2">Fecha entrega</th>
+                <th className="px-2 py-2">Pedido</th>
+                <th className="px-2 py-2">Cliente</th>
+                <th className="px-2 py-2">Resumen</th>
+                <th className="px-2 py-2">Vendedora</th>
+                <th className="px-2 py-2 text-right">Total</th>
+                <th className="px-2 py-2 text-right">Deuda</th>
+                <th className="px-2 py-2 text-center">Partes</th>
+                <th className="px-2 py-2">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -223,38 +223,38 @@ export default function PedidosPage() {
                   onClick={() => router.push(`/pedidos/${p.id}`)}
                   className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-slate-50"
                 >
-                  <td className="whitespace-nowrap px-4 py-2 text-slate-600">
+                  <td className="whitespace-nowrap px-2 py-2 text-slate-600">
                     {p.fecha_entrega
                       ? new Date(p.fecha_entrega + "T00:00:00").toLocaleDateString("es-PE")
                       : "—"}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 font-mono font-semibold text-blue-700">
+                  <td className="whitespace-nowrap px-2 py-2 font-mono font-semibold text-blue-700">
                     {p.codigo}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 font-medium text-slate-800">
+                  <td className="max-w-[150px] px-2 py-2 font-medium text-slate-800">
                     {p.cliente_telefono ? (
                       <>
-                        {p.cliente_telefono}
+                        <div className="whitespace-nowrap">{p.cliente_telefono}</div>
                         {p.cliente_nombre && (
-                          <span className="ml-1 text-xs font-normal text-slate-400">
-                            ({p.cliente_nombre})
-                          </span>
+                          <div className="truncate text-xs font-normal text-slate-400" title={p.cliente_nombre}>
+                            {p.cliente_nombre}
+                          </div>
                         )}
                       </>
                     ) : (
-                      p.cliente_nombre ?? "Sin cliente"
+                      <div className="truncate">{p.cliente_nombre ?? "Sin cliente"}</div>
                     )}
                   </td>
-                  <td className="max-w-[240px] truncate px-4 py-2 text-slate-600">
+                  <td className="max-w-[180px] truncate px-2 py-2 text-slate-600">
                     {p.resumen_productos ?? "—"}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 text-slate-600">
+                  <td className="whitespace-nowrap px-2 py-2 text-slate-600">
                     {p.vendedora_nombre ?? "—"}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 text-right font-semibold text-slate-800">
+                  <td className="whitespace-nowrap px-2 py-2 text-right font-semibold text-slate-800">
                     S/ {Number(p.monto_total ?? 0).toFixed(2)}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 text-right">
+                  <td className="whitespace-nowrap px-2 py-2 text-right">
                     {Number(p.deuda) > 0 ? (
                       Number(p.deuda) >= Number(p.monto_total) ? (
                         <span className="font-medium text-red-600">Todo</span>
@@ -267,10 +267,10 @@ export default function PedidosPage() {
                       <span className="font-medium text-emerald-600">Pagado</span>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2 text-center text-slate-600">
+                  <td className="whitespace-nowrap px-2 py-2 text-center text-slate-600">
                     {p.partes_a_pagar ?? 1}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2">
+                  <td className="whitespace-nowrap px-2 py-2">
                     <EstadoCell p={p} onConfirmar={confirmar} onCambiarEstado={cambiarEstado} />
                   </td>
                 </tr>

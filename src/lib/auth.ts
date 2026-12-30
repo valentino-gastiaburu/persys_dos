@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import { getSupabase } from "./supabase";
 
 const SESSION_NAME = "persys_session";
+// La sesión se mantiene en el dispositivo (cookie persistente) hasta que la persona cierre sesión.
+const SESION_SEGUNDOS = 60 * 60 * 24 * 365;
 
 export type SessionUser = {
   id: string;
@@ -29,7 +31,7 @@ export async function createSession(user: SessionUser) {
   const token = await new SignJWT({ ...user })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("12h")
+    .setExpirationTime("365d")
     .sign(await getSecret());
 
   const store = await cookies();
@@ -38,7 +40,7 @@ export async function createSession(user: SessionUser) {
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    maxAge: SESION_SEGUNDOS,
   });
 }
 
