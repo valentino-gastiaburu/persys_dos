@@ -268,11 +268,11 @@ export default function CargosPage() {
               Cancelar
             </Button>
           </div>
-          <div className="space-y-6 p-6 print:p-0 print:space-y-3">
+          <div className="space-y-6 p-6 print:p-0 print:space-y-2">
             {seleccionadosList.map((c, i) => (
               <div key={c.viaje_id} className="break-inside-avoid">
                 {i > 0 && <div className="mb-5 border-t border-dashed border-slate-300 print:hidden" />}
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <CargoDespacho p={c} config={config} />
                   <CargoAgencia p={c} config={config} />
                 </div>
