@@ -101,7 +101,7 @@ export default function Sidebar({ user }: { user: SessionUser }) {
     { href: "/escanear", label: "Escanear", icon: "escanear", show: esAlmacen },
     { href: "/almacen", label: "Almacén / Viajes", icon: "almacen", show: esAlmacen },
     { href: "/bitacora", label: "Bitácora", icon: "bitacora", show: user.rol === "controller" || user.rol === "admin" },
-    { href: "/admin", label: "Admin", icon: "admin", show: user.rol === "admin" },
+    { href: "/admin", label: user.rol === "admin" ? "Admin" : "Permisos", icon: "admin", show: user.rol === "admin" || user.rol === "controller" },
   ];
 
   // Almacén ve el menú en un orden fijo; el resto conserva el orden de arriba.

@@ -121,7 +121,7 @@ export default function ProductosPage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("lista");
   const [editarProductoId, setEditarProductoId] = useState<string | null>(null);
   const { user: sesionPag } = useSesion();
-  const puedeAprobar = sesionPag?.rol === "admin" || sesionPag?.rol === "controller";
+  const puedeAprobar = sesionPag?.permisos?.includes("productos.eliminar") ?? false;
   const [versionLista, setVersionLista] = useState(0);
 
   return (
@@ -1282,7 +1282,9 @@ function FormEditarProducto({
     };
   });
   const { user: sesionEdit } = useSesion();
-  const puedeEliminar = sesionEdit?.rol === "admin" || sesionEdit?.rol === "controller";
+  const puedeEliminar = sesionEdit?.permisos?.includes("productos.eliminar") ?? false;
+  const puedeCambiarImei = sesionEdit?.permisos?.includes("productos.cambiar_imei") ?? false;
+  const [confirmaImei, setConfirmaImei] = useState(false);
   const [pendienteEliminar, setPendienteEliminar] = useState(false);
   const [modalSolicitar, setModalSolicitar] = useState(false);
   const [motivoEliminar, setMotivoEliminar] = useState("");
@@ -1333,6 +1335,7 @@ function FormEditarProducto({
     setDetalles(producto.detalles ?? "");
     setProveedorId(producto.proveedor_id ?? "");
     setDni("");
+    setConfirmaImei(false);
     setOk(false);
     setError(null);
   }, [producto]);
@@ -1351,7 +1354,7 @@ function FormEditarProducto({
       setError("El nombre no puede quedar vacío.");
       return;
     }
-    if (imeiCambio && !dni.trim()) {
+    if (imeiCambio && !confirmaImei) {
       setErrDni(true);
       document.getElementById("campo-dni-imei")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
@@ -1367,7 +1370,7 @@ function FormEditarProducto({
       method: "PATCH",
       body: JSON.stringify({
         ...(nombre.trim() !== producto.nombre ? { nombre: nombre.trim() } : {}),
-        ...(imeiCambio ? { imei: imei.trim(), dniConfirmacion: dni.trim() } : {}),
+        ...(imeiCambio ? { imei: imei.trim(), confirmaCambioImei: true } : {}),
         ...(Number(precio || 0) !== Number(producto.precio_referencial ?? 0)
           ? { precio_referencial: Number(precio || 0) }
           : {}),
@@ -1436,9 +1439,16 @@ function FormEditarProducto({
             setImei(e.target.value);
             setOk(false);
             setErrDni(false);
+            setConfirmaImei(false);
           }}
+          readOnly={!puedeCambiarImei}
           required
         />
+        {!puedeCambiarImei && (
+          <p className="mt-1 text-xs text-slate-400">
+            No tienes permiso para cambiar el IMEI. Pídeselo a un admin o controller.
+          </p>
+        )}
         {imeiCambio && (
           <div
             id="campo-dni-imei"
@@ -1446,22 +1456,22 @@ function FormEditarProducto({
               errDni ? "border-red-400 bg-red-50" : "border-amber-300 bg-amber-50"
             }`}
           >
-            <p className="mb-2 text-sm text-slate-700">
-              Vas a cambiar el IMEI de <strong>{producto.imei}</strong> a <strong>{imei.trim() || "(vacío)"}</strong>. Para
-              confirmarlo escribe tu DNI:
-            </p>
-            <Input
-              label="Tu DNI (confirmación)"
-              value={dni}
-              onChange={(e) => {
-                setDni(e.target.value);
-                setErrDni(false);
-              }}
-              placeholder="Escribe tu DNI"
-              danger={errDni}
-              inputMode="numeric"
-            />
-            {errDni && <p className="mt-1 text-xs font-medium text-red-600">Falta tu DNI para confirmar el cambio de IMEI.</p>}
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={confirmaImei}
+                onChange={(e) => {
+                  setConfirmaImei(e.target.checked);
+                  setErrDni(false);
+                }}
+                className="mt-0.5"
+              />
+              <span>
+                Confirmo que quiero cambiar el IMEI de <strong>{producto.imei}</strong> a{" "}
+                <strong>{imei.trim() || "(vacío)"}</strong>.
+              </span>
+            </label>
+            {errDni && <p className="mt-1 text-xs font-medium text-red-600">Marca la casilla para confirmar el cambio de IMEI.</p>}
           </div>
         )}
       </div>

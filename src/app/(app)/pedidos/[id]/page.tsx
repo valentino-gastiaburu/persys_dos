@@ -252,7 +252,11 @@ export default function PedidoDetallePage() {
   );
   const pedidoRetrasado = pedidoRetraso.entrega || pedidoRetraso.recojo;
   const puedeConfirmar = ["borrador", "solicitado"].includes(pedido.estado) && !hayPendientesRetiro;
-  const puedeCancelar = ["solicitado", "confirmado"].includes(pedido.estado);
+  // Un pedido "devuelto" (la unidad ya regresó al stock) también se puede cancelar para cerrarlo,
+  // pero solo admin/controller (la API de cancelar es solo para ellos).
+  const puedeCancelar =
+    ["solicitado", "confirmado"].includes(pedido.estado) ||
+    (pedido.estado === "devuelto" && (rol === "controller" || rol === "admin"));
   const puedeVolverSolicitado = pedido.estado === "confirmado" && !hayPendientesRetiro;
   const tuvoViajes = viajes.length > 0;
   const todosViajesCancelados = tuvoViajes && viajes.every((v) => v.estado === "cancelado");

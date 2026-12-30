@@ -29,6 +29,11 @@
 | Stock / tandas / crear productos únicos | almacen, controller, admin |
 | Usuarios y config | admin |
 
+### Permisos individuales (sobre los roles)
+
+- Cada rol trae permisos **predeterminados**; un **admin o controller** puede darle permisos **extra** a una persona (Admin → pestaña **Permisos**; el controller solo ve esa pestaña). Catálogo y defaults en `src/lib/permisos.ts`; extras en la tabla `permisos_usuario` (migración `28_permisos_usuario.sql`). `/api/auth/me` devuelve los permisos efectivos.
+- Permisos actuales: **`productos.cambiar_imei`** (default admin, controller) y **`productos.eliminar`** (eliminar directo y aprobar solicitudes; default admin, controller). Quien no tiene `cambiar_imei` ve el IMEI en solo lectura. Cambiar el IMEI se confirma con una casilla (ya no con el DNI).
+
 ---
 
 ## 2. Viaje del usuario (journey de un pedido)

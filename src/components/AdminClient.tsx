@@ -25,8 +25,8 @@ type Usuario = {
   fecha_contratacion: string | null;
 };
 
-export default function AdminClient() {
-  const [tab, setTab] = useState<"usuarios" | "config">("usuarios");
+export default function AdminClient({ soloPermisos = false }: { soloPermisos?: boolean }) {
+  const [tab, setTab] = useState<"usuarios" | "config" | "permisos">(soloPermisos ? "permisos" : "usuarios");
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,22 +41,31 @@ export default function AdminClient() {
   }, []);
 
   useEffect(() => {
-    cargar();
-  }, [cargar]);
+    if (!soloPermisos) cargar();
+  }, [cargar, soloPermisos]);
 
   return (
     <div>
       <h1 className="mb-6 text-2xl font-bold text-slate-800">Administración</h1>
 
       <div className="mb-6 flex gap-2">
-        <Button variant={tab === "usuarios" ? "primary" : "secondary"} onClick={() => setTab("usuarios")}>
-          Usuarios
+        {!soloPermisos && (
+          <Button variant={tab === "usuarios" ? "primary" : "secondary"} onClick={() => setTab("usuarios")}>
+            Usuarios
+          </Button>
+        )}
+        <Button variant={tab === "permisos" ? "primary" : "secondary"} onClick={() => setTab("permisos")}>
+          Permisos
         </Button>
-        <Button variant={tab === "config" ? "primary" : "secondary"} onClick={() => setTab("config")}>
-          Configuración
-        </Button>
+        {!soloPermisos && (
+          <Button variant={tab === "config" ? "primary" : "secondary"} onClick={() => setTab("config")}>
+            Configuración
+          </Button>
+        )}
       </div>
       <ErrorBanner message={error} />
+
+      {tab === "permisos" && <PermisosPanel />}
 
       {tab === "usuarios" && (
         <>
@@ -214,6 +223,110 @@ function FormUsuario({
         <ErrorBanner message={error} />
       </div>
     </Modal>
+  );
+}
+
+type UsuarioPermisos = {
+  id: string;
+  nombre: string;
+  apellido: string | null;
+  rol: string;
+  del_rol: string[];
+  extra: string[];
+};
+type CatalogoPermiso = { id: string; label: string; descripcion: string };
+
+// Permisos: cada rol trae unos predeterminados; aquí se dan permisos EXTRA a usuarios puntuales.
+function PermisosPanel() {
+  const [usuarios, setUsuarios] = useState<UsuarioPermisos[]>([]);
+  const [catalogo, setCatalogo] = useState<CatalogoPermiso[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [guardando, setGuardando] = useState<string | null>(null);
+
+  const cargar = useCallback(async () => {
+    const { data, error: e } = await api<{ catalogo: CatalogoPermiso[]; usuarios: UsuarioPermisos[] }>("/api/permisos");
+    if (e) setError(e);
+    else {
+      setCatalogo(data?.catalogo ?? []);
+      setUsuarios(data?.usuarios ?? []);
+    }
+    setCargando(false);
+  }, []);
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+
+  async function cambiar(u: UsuarioPermisos, permiso: string, concedido: boolean) {
+    setGuardando(`${u.id}|${permiso}`);
+    setError(null);
+    const { error: e } = await api("/api/permisos", {
+      method: "PUT",
+      body: JSON.stringify({ usuario_id: u.id, permiso, concedido }),
+    });
+    setGuardando(null);
+    if (e) setError(e);
+    await cargar();
+  }
+
+  if (cargando) return <Spinner />;
+  return (
+    <div>
+      <ErrorBanner message={error} />
+      <p className="mb-4 text-sm text-slate-500">
+        Cada rol trae permisos predeterminados (marcados «por su rol»). Aquí puedes darle permisos
+        <strong> extra </strong>a una persona en particular, sin cambiarle el rol.
+      </p>
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <th className="px-4 py-2">Usuario</th>
+              {catalogo.map((p) => (
+                <th key={p.id} className="px-4 py-2" title={p.descripcion}>
+                  {p.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {usuarios.map((u) => (
+              <tr key={u.id} className="border-b border-slate-100 last:border-0">
+                <td className="px-4 py-2">
+                  <p className="font-medium text-slate-800">
+                    {u.nombre} {u.apellido ?? ""}
+                  </p>
+                  <Badge color="purple">{ROL_LABEL[u.rol] ?? u.rol}</Badge>
+                </td>
+                {catalogo.map((p) => {
+                  const porRol = u.del_rol.includes(p.id);
+                  const extra = u.extra.includes(p.id);
+                  return (
+                    <td key={p.id} className="px-4 py-2">
+                      {porRol ? (
+                        <span className="text-xs text-slate-400">✔ por su rol</span>
+                      ) : (
+                        <label className="flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={extra}
+                            disabled={guardando === `${u.id}|${p.id}`}
+                            onChange={(e) => cambiar(u, p.id, e.target.checked)}
+                          />
+                          <span className={`text-xs ${extra ? "font-semibold text-emerald-700" : "text-slate-400"}`}>
+                            {extra ? "Permitido (extra)" : "No"}
+                          </span>
+                        </label>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

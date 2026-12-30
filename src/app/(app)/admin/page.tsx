@@ -5,6 +5,7 @@ import AdminClient from "@/components/AdminClient";
 export default async function AdminPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  if (user.rol === "controller") return <AdminClient soloPermisos />;
   if (user.rol !== "admin") {
     return (
       <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-center">

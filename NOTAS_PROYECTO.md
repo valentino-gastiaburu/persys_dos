@@ -1112,3 +1112,7 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 ## Solicitudes de eliminación de productos (29/dic/2026)
 
 - Tabla `solicitudes_eliminar_producto` (migración `27_...sql`, correr a mano). Rutas: `POST /api/productos/[id]/solicitar-eliminar`, `GET /api/productos/solicitudes-eliminar`, `POST /api/productos/solicitudes-eliminar/[sid]` (aprobar/rechazar, solo admin/controller). `DELETE /api/productos/[id]` ahora solo admin/controller; lógica común en `eliminarProducto()` (`lib/productos.ts`).
+
+## Permisos individuales (29/dic/2026)
+
+- `src/lib/permisos.ts` (catálogo + `tienePermiso`/`permisosDe`), tabla `permisos_usuario` (migración `28_permisos_usuario.sql`, correr a mano), API `/api/permisos` (GET/PUT, admin/controller), UI en Admin → Permisos (`PermisosPanel` en `AdminClient.tsx`; controller ve solo esa pestaña). El cambio de IMEI en productos pasó de pedir DNI a requerir el permiso `productos.cambiar_imei` + casilla de confirmación (motivo: DNI de login limitado a 8 dígitos por `maxLength` en `login/page.tsx`; Andrea Yuqui, vendedora, necesita cambiar IMEIs).

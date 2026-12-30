@@ -3,12 +3,16 @@ import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { eliminarProducto } from "@/lib/productos";
+import { tienePermiso } from "@/lib/permisos";
 
 // POST { accion: "aprobar" | "rechazar", nota? } — solo admin/controller.
-// Aprobar elimina el producto en el acto.
+// Aprobar elimina el producto en el acto. Requiere el permiso "productos.eliminar".
 export async function POST(request: NextRequest, { params }: { params: Promise<{ sid: string }> }) {
-  const { user, error } = await requireRoles(["controller", "admin"]);
+  const { user, error } = await requireRoles(["vendedora", "agendadora", "almacen", "controller", "admin"]);
   if (error) return error;
+  if (!(await tienePermiso(user, "productos.eliminar"))) {
+    return Response.json({ error: "No tienes permiso para resolver solicitudes de eliminación" }, { status: 403 });
+  }
   const { sid } = await params;
   const body = await request.json().catch(() => ({}));
   const accion = body.accion;

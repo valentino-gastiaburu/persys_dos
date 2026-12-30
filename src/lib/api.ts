@@ -7,12 +7,12 @@ export type ApiError = { error: string };
 
 // Rol de la sesión actual (para gatear accesos a historial/conciliación desde el cliente).
 export function useSesion() {
-  const [user, setUser] = useState<{ rol: string; nombre: string; id: string } | null>(null);
+  const [user, setUser] = useState<{ rol: string; nombre: string; id: string; permisos?: string[] } | null>(null);
   const [cargado, setCargado] = useState(false);
   useEffect(() => {
     let activo = true;
     (async () => {
-      const { data } = await api<{ user: { rol: string; nombre: string; id: string } }>(
+      const { data } = await api<{ user: { rol: string; nombre: string; id: string; permisos?: string[] } }>(
         "/api/auth/me"
       );
       if (activo) {

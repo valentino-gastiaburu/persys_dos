@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria, registrarCambios } from "@/lib/auditoria";
+import { tienePermiso } from "@/lib/permisos";
 import {
   syncProductoTallas,
   registrarHistorialProducto,
@@ -37,11 +38,14 @@ export async function PATCH(
     const imei = String(body.imei).trim();
     if (!imei) return Response.json({ error: "El IMEI no puede quedar vacío" }, { status: 400 });
     if (imei !== actual.imei) {
-      if (!body.dniConfirmacion || String(body.dniConfirmacion) !== user.dni) {
+      if (!(await tienePermiso(user, "productos.cambiar_imei"))) {
         return Response.json(
-          { error: "Escribe tu DNI para confirmar la edición del IMEI" },
-          { status: 400 }
+          { error: "No tienes permiso para cambiar el IMEI. Pídeselo a un admin o controller." },
+          { status: 403 }
         );
+      }
+      if (body.confirmaCambioImei !== true) {
+        return Response.json({ error: "Confirma el cambio de IMEI" }, { status: 400 });
       }
       const { data: dup } = await supabase.from("productos").select("id").eq("imei", imei).maybeSingle();
       if (dup) return Response.json({ error: "Ya existe otro producto con ese IMEI" }, { status: 409 });
@@ -165,8 +169,8 @@ export async function DELETE(
 ) {
   const { user, error } = await requireRoles(["vendedora", "agendadora", "almacen", "controller", "admin"]);
   if (error) return error;
-  // Eliminar directo solo admin/controller; el resto envía una solicitud para que la aprueben.
-  if (user.rol !== "admin" && user.rol !== "controller") {
+  // Eliminar directo solo con el permiso "productos.eliminar"; el resto envía una solicitud.
+  if (!(await tienePermiso(user, "productos.eliminar"))) {
     return Response.json(
       { error: "Solo un admin o controller puede eliminar productos. Envía una solicitud de eliminación." },
       { status: 403 }
