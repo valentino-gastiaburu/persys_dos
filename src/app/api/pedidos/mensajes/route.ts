@@ -66,9 +66,12 @@ export async function GET() {
     const monto = fmtMonto(p.monto_total);
 
     if (p.tipo_pedido === "visita") {
+      // El distrito se escribe en el campo "Ciudad" del pedido (ficha de entrega); el distrito
+      // del perfil del cliente casi nunca está lleno. Se usa el del pedido y, si falta, el del cliente.
+      const distrito = (p.ciudad ?? "").trim() || (cliente?.distrito ?? "").trim();
       const mensaje = [
         `Celular: ${cliente?.telefono ?? ""}`,
-        `Distrito: ${cliente?.distrito ?? ""}`,
+        `Distrito: ${distrito}`,
         `Dirección: ${p.direccion_entrega ?? ""}`,
         `Nombre Cliente: ${nombre}`,
         `Monto Total: ${monto}`,
@@ -80,7 +83,7 @@ export async function GET() {
         codigo: v.codigo,
         mensaje,
         telefono: cliente?.telefono ?? "",
-        distrito: cliente?.distrito ?? "",
+        distrito,
         direccion: p.direccion_entrega ?? "",
         nombre,
         monto_total: Number(p.monto_total ?? 0),
