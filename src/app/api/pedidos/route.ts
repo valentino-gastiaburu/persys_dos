@@ -201,6 +201,10 @@ export async function GET(request: NextRequest) {
   const incluirBorrador = sp.get("borradores") === "1";
   const ocultos = sp.get("ocultos") === "1";
 
+  // Paginación: "limite" (por defecto 200, tope 200) y "offset" (desde qué fila).
+  const limite = Math.min(200, Math.max(1, Number(sp.get("limite") ?? 200) || 200));
+  const offset = Math.max(0, Number(sp.get("offset") ?? 0) || 0);
+
   const supabase = getSupabase();
 
   let query = supabase
@@ -224,9 +228,11 @@ export async function GET(request: NextRequest) {
   // Solo para vendedoras (no controller): ver los pedidos de cualquiera; controller los ve todos.
   const { data: pedidos, error: err } = await query
     .order("creado_el", { ascending: false })
-    .limit(200);
+    .range(offset, offset + limite); // una fila de más para saber si hay más
 
   if (err) return Response.json({ error: "Error de base de datos" }, { status: 500 });
+  const hayMas = (pedidos?.length ?? 0) > limite;
+  if (hayMas) pedidos!.pop();
 
   // Calcular deuda por pedido
   const ids = (pedidos ?? []).map((p: any) => p.id);
@@ -277,5 +283,5 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  return Response.json({ pedidos: resultado });
+  return Response.json({ pedidos: resultado, hay_mas: hayMas });
 }

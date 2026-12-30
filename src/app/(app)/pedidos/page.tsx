@@ -65,8 +65,10 @@ export default function PedidosPage() {
   const [estado, setEstado] = useState("");
   const [q, setQ] = useState("");
   const [busqueda, setBusqueda] = useState("");
-  const [limite, setLimite] = useState(20);
-  const MAS_POR_VEZ = 20;
+  // Se piden al servidor solo los últimos "limite" pedidos (más recientes primero).
+  const MAS_POR_VEZ = 15;
+  const [limite, setLimite] = useState(MAS_POR_VEZ);
+  const [hayMas, setHayMas] = useState(false);
 
   const cargar = useCallback(async () => {
     const params = new URLSearchParams();
@@ -74,11 +76,16 @@ export default function PedidosPage() {
     // cliente (backend no puede filtrarlo). No se manda al API.
     if (estado && estado !== "retrasado") params.set("estado", estado);
     if (busqueda) params.set("q", busqueda);
-    const { data, error } = await api<{ pedidos: PedidoRow[] }>(`/api/pedidos?${params}`);
+    // El filtro "Retrasado" se aplica en el cliente: necesita más filas para no perder casos.
+    params.set("limite", String(estado === "retrasado" ? 200 : limite));
+    const { data, error } = await api<{ pedidos: PedidoRow[]; hay_mas?: boolean }>(`/api/pedidos?${params}`);
     if (error) setError(error);
-    else setPedidos(data?.pedidos ?? []);
+    else {
+      setPedidos(data?.pedidos ?? []);
+      setHayMas(Boolean(data?.hay_mas));
+    }
     setLoading(false);
-  }, [estado, busqueda]);
+  }, [estado, busqueda, limite]);
 
   useEffect(() => {
     cargar();
@@ -117,8 +124,7 @@ export default function PedidosPage() {
       ? pedidos.filter((p) => p.retraso?.entrega || p.retraso?.recojo)
       : pedidos;
 
-  // Paginación simple en el cliente: primer bloque + "Cargar 20 más".
-  const mostrados = visibles.slice(0, limite);
+  const mostrados = visibles;
 
   return (
     <div>
@@ -277,10 +283,10 @@ export default function PedidosPage() {
               ))}
             </tbody>
           </table>
-          {visibles.length > limite && (
+          {hayMas && estado !== "retrasado" && (
             <div className="border-t border-slate-200 p-3 text-center">
               <Button variant="secondary" size="sm" onClick={() => setLimite((l) => l + MAS_POR_VEZ)}>
-                Cargar {MAS_POR_VEZ} más ({visibles.length - limite} restantes)
+                Ver {MAS_POR_VEZ} más
               </Button>
             </div>
           )}

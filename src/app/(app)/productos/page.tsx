@@ -643,7 +643,14 @@ function ListaProductos({ onEditar }: { onEditar: (id: string) => void }) {
   );
 }
 
+const PRODUCTOS_POR_BLOQUE = 30;
+const GAMARRA_POR_BLOQUE = 18;
+
 function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEditar: (id: string) => void }) {
+  const [limite, setLimite] = useState(GAMARRA_POR_BLOQUE);
+  useEffect(() => {
+    setLimite(GAMARRA_POR_BLOQUE);
+  }, [productos]);
   if (productos.length === 0) {
     return (
       <EmptyState
@@ -655,7 +662,7 @@ function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEdita
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-      {productos.map((p) => (
+      {productos.slice(0, limite).map((p) => (
         <button
           key={p.id}
           type="button"
@@ -684,6 +691,13 @@ function VistaDropship({ productos, onEditar }: { productos: Producto[]; onEdita
           </div>
         </button>
       ))}
+      {productos.length > limite && (
+        <div className="col-span-full py-2 text-center">
+          <Button variant="secondary" size="sm" onClick={() => setLimite((l) => l + GAMARRA_POR_BLOQUE)}>
+            Ver {GAMARRA_POR_BLOQUE} más ({productos.length - limite} restantes)
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -710,6 +724,12 @@ function TablaTipo({
   useEffect(() => {
     setTallaSel(null);
   }, [vista]);
+
+  // Solo se dibujan los primeros N (30); "Ver 15 más" suma otro bloque. La búsqueda filtra sobre todos.
+  const [limite, setLimite] = useState(PRODUCTOS_POR_BLOQUE);
+  useEffect(() => {
+    setLimite(PRODUCTOS_POR_BLOQUE);
+  }, [rows, tallaSel]);
 
   const stockDe = useCallback(
     (p: Producto, nombre: string) => {
@@ -783,7 +803,7 @@ function TablaTipo({
               </td>
             </tr>
           )}
-          {renderRows.map((p) => (
+          {renderRows.slice(0, limite).map((p) => (
             <tr key={p.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
               <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-slate-500">
                 <span className="mr-2 inline-block h-8 w-8 shrink-0 overflow-hidden rounded bg-slate-100 align-middle">
@@ -846,6 +866,13 @@ function TablaTipo({
           ))}
         </tbody>
       </table>
+      {renderRows.length > limite && (
+        <div className="border-t border-slate-200 p-2 text-center">
+          <Button variant="secondary" size="sm" onClick={() => setLimite((l) => l + PRODUCTOS_POR_BLOQUE)}>
+            Ver {PRODUCTOS_POR_BLOQUE} más ({renderRows.length - limite} restantes)
+          </Button>
+        </div>
+      )}
       <Modal open={fotoGrande !== null} onClose={() => setFotoGrande(null)} title={fotoGrande?.nombre ?? "Foto"}>
         {fotoGrande?.foto_url && (
           <div className="space-y-2">
