@@ -80,6 +80,19 @@ export function esRetrasado(estado: string | null | undefined, fecha: string | n
   return fecha < hoy;
 }
 
+// Prendas de un regreso que ya debían estar registradas en almacén y no lo están: pasó la fecha
+// del viaje, o llegó solo una parte. 0 = nada que alertar. (Derivado, no se guarda en la BD.)
+export function devolucionSinRegistrar(
+  v: { tipo: string; estado: string; fecha: string | null },
+  pedidas: number,
+  recibidas: number,
+  hoy: string
+): number {
+  if (v.tipo !== "recojo" || (v.estado !== "programado" && v.estado !== "alistado")) return 0;
+  if (recibidas === 0 && !esRetrasado(v.estado, v.fecha, hoy)) return 0;
+  return Math.max(0, pedidas - recibidas);
+}
+
 // Texto del badge del pedido según qué viaje esté retrasado.
 // Prioriza la entrega si ambos tipos están retrasados.
 export function etiquetaRetrasoPedido(entrega: boolean, recojo: boolean): string | null {

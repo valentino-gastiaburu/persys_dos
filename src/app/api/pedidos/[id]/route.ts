@@ -2,8 +2,10 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { calcularTotal, calcularTotalPedido, getDetallesActivos, recalcularTotalViaje } from "@/lib/pedidos";
-import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
+import { calcularTotal, avisosDinero, cuentaPedido, getDetallesActivos, refrescarPedido } from "@/lib/pedidos";
+import { faltaConfirmar, pedirConfirmacion } from "@/lib/lineas";
+import { obtenerFechaHoyLima, esRetrasado, devolucionSinRegistrar } from "@/lib/retraso";
+import { stockAlmacenPorLinea } from "@/lib/productos";
 
 export async function GET(
   request: NextRequest,
@@ -56,8 +58,8 @@ export async function GET(
     .from("detalles_pedido")
     .select(`
       id, viaje_id, producto_id, talla_stock, talla_vendida, cantidad, precio_unitario,
-      subtotal, genero, entalle, es_extra_motorizado, estado, devolucion_de,
-      productos(imei, nombre, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre),
+      subtotal, genero, entalle, es_extra_motorizado, estado, devolucion_de, gamarra_modo,
+      productos(imei, nombre, es_dropship, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre),
       tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)
     `)
     .eq("pedido_id", id)
@@ -86,6 +88,8 @@ export async function GET(
       estado: d.estado,
       devolucion: d.estado === "devuelto" || d.estado === "pendiente_devolucion" || d.estado === "oculto",
       devolucion_de: d.devolucion_de ?? null,
+      es_gamarra: d.productos?.es_dropship === true,
+      gamarra_modo: d.gamarra_modo ?? null,
     });
   }
 
@@ -99,19 +103,25 @@ export async function GET(
   // considera COMPLETA cuando su recojo ya no tiene VPUs pendientes (todos
   // fueron devueltos), aunque el viaje quede en un estado inconsistente.
   const vpuPendientesMap: Record<string, number> = {};
+  // Prendas ya recibidas por regreso: con alguna recibida, ese viaje ya no se edita ni cancela.
+  const recibidasMap: Record<string, number> = {};
   if (viajeIds.length > 0) {
     const { data: allVpus } = await supabase
       .from("viaje_producto_unicos")
-      .select("viaje_id, detalle_pedido_id, estado, producto_unico_id, productos_unicos(codigo_qr)")
+      .select("viaje_id, detalle_pedido_id, estado, producto_unico_id, fecha_enviado, productos_unicos(codigo_qr)")
       .in("viaje_id", viajeIds);
 
-    // Un producto único ya devuelto al stock (VPU en estado "devuelto", ya sea
-    // en el viaje de entrega o vía un recojo) NO debe contar como exceso del
-    // pedido final. El VPU del viaje de ida puede quedar en "enviado" como
-    // historial inmutable, pero físicamente volvió: se excluye de la cuenta.
-    const productosDevueltos = new Set(
-      (allVpus ?? []).filter((v: any) => v.estado === "devuelto").map((v: any) => v.producto_unico_id)
-    );
+    // Una unidad entregada que volvió por un recojo ya no cuenta en su viaje de ida (cuyo VPU
+    // queda "enviado" como historial). Solo si volvió DESPUÉS de ese envío: la misma unidad
+    // puede salir otra vez en otro viaje del mismo pedido.
+    const recojoIds = new Set((viajesData ?? []).filter((v: any) => v.tipo === "recojo").map((v: any) => v.id));
+    const volvioEl = new Map<string, string>();
+    for (const v of (allVpus ?? []) as any[]) {
+      if (v.estado !== "devuelto" || !recojoIds.has(v.viaje_id)) continue;
+      recibidasMap[v.viaje_id] = (recibidasMap[v.viaje_id] ?? 0) + 1;
+      const f = v.fecha_enviado ?? "9999";
+      if (f > (volvioEl.get(v.producto_unico_id) ?? "")) volvioEl.set(v.producto_unico_id, f);
+    }
 
     for (const vpu of (allVpus ?? []) as any[]) {
       if (!vpu.detalle_pedido_id) continue;
@@ -119,7 +129,7 @@ export async function GET(
         vpuPendientesMap[vpu.detalle_pedido_id] = (vpuPendientesMap[vpu.detalle_pedido_id] ?? 0) + 1;
       }
       if (vpu.estado === "devuelto") continue;
-      if (productosDevueltos.has(vpu.producto_unico_id)) continue;
+      if (vpu.estado === "enviado" && (volvioEl.get(vpu.producto_unico_id) ?? "") > (vpu.fecha_enviado ?? "")) continue;
       vpuCountMap[vpu.detalle_pedido_id] = (vpuCountMap[vpu.detalle_pedido_id] ?? 0) + 1;
       const qr = vpu.productos_unicos?.codigo_qr;
       if (qr) {
@@ -134,6 +144,25 @@ export async function GET(
       linea.vpu_count = vpuCountMap[linea.id] ?? 0;
       linea.vpu_codigos = vpuCodigosMap[linea.id] ?? [];
       linea.vpu_pendientes = vpuPendientesMap[linea.id] ?? 0;
+    }
+  }
+
+  // Líneas Gamarra: modo efectivo ("directo" = se envía desde Gamarra sin alistar; "alistar" =
+  // sale de la sede; null = sin decidir, hay stock en sede y lo decide almacén). Sin decisión y
+  // sin stock en sede se considera directo (no hay nada que alistar).
+  {
+    const gam = Object.values(lineasPorViaje).flat().filter((l: any) => l.es_gamarra);
+    const stock = await stockAlmacenPorLinea(
+      gam.map((l: any) => ({ id: l.id, producto_id: l.producto_id, talla_stock: l.talla_stock, talla_vendida: l.talla_vendida }))
+    );
+    // Solo se puede decidir mientras el viaje está programado; después, sin decisión = directo.
+    const programados = new Set((viajesData ?? []).filter((v: any) => v.estado === "programado").map((v: any) => v.id));
+    for (const [viajeId, ls] of Object.entries(lineasPorViaje)) {
+      for (const l of ls.filter((x: any) => x.es_gamarra)) {
+        l.gamarra_modo_efectivo =
+          l.gamarra_modo ??
+          ((l.vpu_count ?? 0) > 0 ? "alistar" : (stock[l.id] ?? 0) > 0 && programados.has(viajeId) ? null : "directo");
+      }
     }
   }
 
@@ -208,6 +237,15 @@ export async function GET(
   const viajes = (viajesData ?? []).map((v: any) => ({
     ...v,
     retrasado: esRetrasado(v.estado, v.fecha, hoy),
+    recibidas: recibidasMap[v.id] ?? 0,
+    sin_registrar: devolucionSinRegistrar(
+      v,
+      (lineasPorViaje[v.id] ?? [])
+        .filter((l: any) => l.estado === "pendiente_devolucion")
+        .reduce((a: number, l: any) => a + l.cantidad, 0),
+      recibidasMap[v.id] ?? 0,
+      hoy
+    ),
     lineas: [
       ...(lineasPorViaje[v.id] ?? []),
       ...(detallesHuermanos[v.id] ?? []),
@@ -232,7 +270,7 @@ export async function GET(
     pagos: pagos ?? [],
     viajes,
     total_pagado: totalPagado,
-    deuda: Number(pedido.monto_total) - totalPagado,
+    ...cuentaPedido(pedido.estado, Number(pedido.monto_total), totalPagado),
     retraso: retrasoActivo ? retraso : null,
   });
 }
@@ -256,8 +294,7 @@ export async function PATCH(
     .single();
   if (!actual) return Response.json({ error: "Pedido no encontrado" }, { status: 404 });
 
-  const EDITABLES = ["borrador", "solicitado", "confirmado", "alistado"];
-  if (!EDITABLES.includes(actual.estado)) {
+  if (!["borrador", "solicitado"].includes(actual.estado) && !["confirmado", "alistado"].includes(actual.estado)) {
     return Response.json({ error: "El pedido ya no se puede editar" }, { status: 400 });
   }
 
@@ -265,7 +302,7 @@ export async function PATCH(
     .from("viajes").select("id, estado").eq("pedido_id", id);
   const viajesActivos = (viajesExistentes ?? []).filter((v: any) => v.estado !== "cancelado");
   if (viajesActivos.length > 0) {
-    return Response.json({ error: "El pedido tiene viajes; editalo desde ahi" }, { status: 400 });
+    return Response.json({ error: 'Este pedido ya tiene un viaje. La fecha, la dirección y los productos se cambian al editar ese viaje. Para cambiar otros datos, primero regresa el pedido a "Solicitado".' }, { status: 400 });
   }
 
   const permitidos = [
@@ -287,39 +324,23 @@ export async function PATCH(
   }
   // El cuerpo ya maneja `regalo` como texto (descripción) dentro del loop de permitidos.
   // No convertir a boolean: regalo es texto ahora.
-  if (body.monto_total !== undefined) updates.monto_total = Number(body.monto_total);
+  if (updates.costo_envio !== undefined && !(updates.costo_envio >= 0)) {
+    return Response.json({ error: "El costo de envío no es válido" }, { status: 400 });
+  }
 
-  // Si cambia el costo de envío, recalcular el monto_total. El total vive en el
-  // viaje de entrega original (pedido = colección de viajes): se actualiza su
-  // costo_envio y total, y monto_total = Σ entregas (los regresos no restan).
-  if (updates.costo_envio !== undefined && body.monto_total === undefined) {
-    const { data: viajes } = await supabase
-      .from("viajes")
-      .select("id")
+  // El total nunca se escribe a mano: sale de los productos + envío.
+  if (updates.costo_envio !== undefined) {
+    const { data: detalles } = await supabase
+      .from("detalles_pedido")
+      .select("subtotal")
       .eq("pedido_id", id)
-      .eq("tipo", "entrega")
-      .neq("estado", "cancelado")
-      .order("creado_el")
-      .limit(1);
-    const primerEntrega = viajes?.[0];
-    if (primerEntrega) {
-      await supabase
-        .from("viajes")
-        .update({ costo_envio: updates.costo_envio })
-        .eq("id", primerEntrega.id);
-      await recalcularTotalViaje(primerEntrega.id, "entrega", updates.costo_envio);
-      updates.monto_total = await calcularTotalPedido(id);
-    } else {
-      const { data: detalles } = await supabase
-        .from("detalles_pedido")
-        .select("subtotal")
-        .eq("pedido_id", id)
-        .eq("estado", "activo");
-      updates.monto_total = calcularTotal(
-        (detalles ?? []).map((d: any) => ({ subtotal: Number(d.subtotal) })),
-        updates.costo_envio
-      );
-    }
+      .eq("estado", "activo");
+    const nuevoTotal = calcularTotal(
+      (detalles ?? []).map((d: any) => ({ subtotal: Number(d.subtotal) })),
+      updates.costo_envio
+    );
+    const avisos = await avisosDinero(id, nuevoTotal);
+    if (faltaConfirmar(body, avisos)) return pedirConfirmacion(avisos);
   }
 
   if (Object.keys(updates).length === 0) {
@@ -336,6 +357,8 @@ export async function PATCH(
   if (err || !pedido) {
     return Response.json({ error: "No se pudo actualizar el pedido" }, { status: 500 });
   }
+
+  await refrescarPedido(id, user.id);
 
   // Registrar cambios de los campos editables (no totales recalculados).
   const camposRegistrables = permitidos.filter((c) => updates[c] !== undefined);

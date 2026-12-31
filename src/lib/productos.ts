@@ -126,13 +126,25 @@ export async function registrarHistorialProducto(params: {
   await supabase.from("historial_productos").insert(row);
 }
 
+// Supabase devuelve como máximo 1000 filas por consulta: sin esto, al pasar de 1000 unidades
+// o líneas el stock saldría recortado.
+async function leerTodo<T = any>(consulta: (desde: number, hasta: number) => PromiseLike<{ data: any[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const filas: T[] = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await consulta(i, i + 999);
+    // Un stock a medias haría vender lo que no hay: mejor fallar.
+    if (error) throw new Error("No se pudo leer el stock: " + error.message);
+    filas.push(...((data ?? []) as T[]));
+    if ((data?.length ?? 0) < 1000) return filas;
+  }
+}
+
 // conteo por (producto_id|talla_id) de productos_unicos existentes (excluye eliminados)
 async function getConteoPorTalla() {
   const supabase = getSupabase();
-  const { data: unidades } = await supabase
-    .from("productos_unicos")
-    .select("producto_id, talla_id")
-    .eq("estado", "en_almacen");
+  const unidades = await leerTodo((a, b) =>
+    supabase.from("productos_unicos").select("producto_id, talla_id").eq("estado", "en_almacen").order("id").range(a, b)
+  );
   const conteo: Record<string, number> = {};
   for (const u of unidades ?? []) {
     if (!u.talla_id) continue;
@@ -152,35 +164,38 @@ async function getConteoPorTalla() {
 // modifica), no la talla vendida.
 async function getComprometidasPorTalla() {
   const supabase = getSupabase();
-  const { data: pedidos } = await supabase
-    .from("pedidos")
-    .select("id")
-    .not("estado", "in", "(borrador,cancelado,devuelto)");
-  const ids = (pedidos ?? []).map((p: any) => p.id);
   const comprometidas: Record<string, number> = {};
-  if (ids.length === 0) return comprometidas;
-  const gamarra = await idsGamarra();
-  const { data: detalles } = await supabase
-    .from("detalles_pedido")
-    .select("id, producto_id, talla_stock, talla_vendida, cantidad")
-    .eq("estado", "activo")
-    .in("pedido_id", ids);
-  if (!detalles || detalles.length === 0) return comprometidas;
-
-  // Obtener conteo de VPU ya alistados/enviados por detalle (unidades que ya salieron)
-  const detalleIds = detalles.map((d: any) => d.id);
-  const { data: vpuRows } = await supabase
-    .from("viaje_producto_unicos")
-    .select("detalle_pedido_id")
-    .in("detalle_pedido_id", detalleIds)
-    .not("estado", "eq", "pendiente");
+  const [gamarra, detalles, vpuRows] = await Promise.all([
+    idsGamarra(),
+    leerTodo((a, b) =>
+      supabase
+        .from("detalles_pedido")
+        .select("id, producto_id, talla_stock, talla_vendida, cantidad, gamarra_modo, pedidos!detalles_pedido_pedido_id_fkey!inner(estado), viajes!detalles_pedido_viaje_id_fkey(estado)")
+        .eq("estado", "activo")
+        .not("pedidos.estado", "in", "(borrador,cancelado,devuelto)")
+        .order("id")
+        .range(a, b)
+    ),
+    // Unidades vigentes por línea: las devueltas al stock ya no cubren nada.
+    leerTodo((a, b) =>
+      supabase
+        .from("viaje_producto_unicos")
+        .select("detalle_pedido_id")
+        .in("estado", ["alistado", "enviado"])
+        .order("id")
+        .range(a, b)
+    ),
+  ]);
   const alistedPorDetalle: Record<string, number> = {};
-  for (const v of vpuRows ?? []) {
+  for (const v of vpuRows) {
     alistedPorDetalle[v.detalle_pedido_id] = (alistedPorDetalle[v.detalle_pedido_id] ?? 0) + 1;
   }
 
-  for (const d of detalles ?? []) {
-    if (gamarra.has(d.producto_id)) continue; // Gamarra no reserva stock
+  for (const d of detalles) {
+    // Lo que ya salió con el motorizado no vuelve a reservar stock.
+    if (["enviado", "terminado"].includes(d.viajes?.estado)) continue;
+    // Gamarra no reserva stock, salvo las líneas que se alistan desde la sede (almacén).
+    if (gamarra.has(d.producto_id) && d.gamarra_modo !== "alistar") continue;
     const tallaReserva = d.talla_stock ?? d.talla_vendida;
     if (!tallaReserva) continue;
     const k = `${d.producto_id}|${tallaReserva}`;
@@ -326,6 +341,8 @@ export interface LineaStock {
   talla_stock: string | null;
   talla_vendida: string | null;
   cantidad: number;
+  // Solo Gamarra: "alistar" = sale de la sede (reserva stock); "directo" = desde Gamarra.
+  gamarra_modo?: "directo" | "alistar" | null;
 }
 
 export interface ConflictoStock {
@@ -355,7 +372,8 @@ export async function validarStockLineas(
 
   const necesitado: Record<string, number> = {};
   for (const l of lineas) {
-    if (gamarra.has(l.producto_id)) continue; // Gamarra se vende sin stock en almacén
+    // Gamarra se vende sin stock en almacén, salvo las líneas que se alistan desde la sede.
+    if (gamarra.has(l.producto_id) && l.gamarra_modo !== "alistar") continue;
     // Un entalle consume la talla STOCK: la unidad física que se toma y se
     // modifica a la talla vendida.
     const tallaReserva = l.talla_stock ?? l.talla_vendida;
@@ -386,7 +404,7 @@ export async function validarStockLineas(
         .select("pedido_id, cantidad")
         .eq("estado", "activo")
         .eq("producto_id", productoId)
-        .eq("talla_id", tallaId)
+        .eq("talla_stock", tallaId)
         .in("pedido_id", ids);
       for (const d of detalles ?? []) {
         cantidades[d.pedido_id] = (cantidades[d.pedido_id] ?? 0) + Number(d.cantidad);

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { cuentaPedido } from "@/lib/pedidos";
 
 // GET /api/pedidos/[id]/pagos
 //   Devuelve los cobros (pagos) de un pedido, con su estado y el total pagado/deuda.
@@ -34,13 +35,12 @@ export async function GET(
 
   const { data: pedido } = await supabase
     .from("pedidos")
-    .select("monto_total")
+    .select("monto_total, estado")
     .eq("id", id)
     .single();
 
-  const deuda_restante = Number(pedido?.monto_total ?? 0) - total_pagado;
-
-  return Response.json({ pagos: data ?? [], total_pagado, deuda_restante });
+  const cuenta = cuentaPedido(pedido?.estado ?? "", Number(pedido?.monto_total ?? 0), total_pagado);
+  return Response.json({ pagos: data ?? [], total_pagado, deuda_restante: cuenta.deuda, saldo_a_favor: cuenta.saldo_a_favor });
 }
 
 export async function POST(
@@ -57,10 +57,14 @@ export async function POST(
   // Verificar el pedido y su deuda (suma solo pagos pagados).
   const { data: pedido } = await supabase
     .from("pedidos")
-    .select("id, monto_total, codigo")
+    .select("id, monto_total, codigo, estado")
     .eq("id", id)
     .single();
   if (!pedido) return Response.json({ error: "Pedido no encontrado" }, { status: 404 });
+
+  if (pedido.estado === "cancelado") {
+    return Response.json({ error: "El pedido está cancelado: no se le pueden registrar cobros" }, { status: 400 });
+  }
 
   const { data: pagosData } = await supabase
     .from("pagos")
@@ -80,7 +84,7 @@ export async function POST(
       return Response.json({ error: "Método de pago requerido" }, { status: 400 });
     }
     if (monto > deudaAntes + 0.001) {
-      return Response.json({ error: `El monto supera la deuda (S/ ${deudaAntes.toFixed(2)})` }, { status: 400 });
+      return Response.json({ error: deudaAntes > 0 ? `El monto es mayor que lo que falta pagar (S/ ${deudaAntes.toFixed(2)}).` : "Este pedido ya está pagado por completo, no hay nada por cobrar." }, { status: 400 });
     }
 
     const { data: cobro } = await supabase
@@ -109,10 +113,11 @@ export async function POST(
       })
       .eq("id", body.pago_id)
       .eq("pedido_id", id)
+      .eq("estado", "pendiente")
       .select()
-      .single();
+      .maybeSingle();
 
-    if (err || !pago) return Response.json({ error: "No se pudo registrar el pago" }, { status: 500 });
+    if (err || !pago) return Response.json({ error: "Ese cobro ya fue registrado. Recarga la página." }, { status: 409 });
 
     // Si el pago cubre toda la deuda, sobran los cobros pendientes: se limpian.
     const deudaRestante = Math.max(0, deudaAntes - monto);
@@ -150,6 +155,11 @@ export async function POST(
     if (deudaAntes <= 0.001) {
       return Response.json({ error: "La deuda ya está cubierta" }, { status: 400 });
     }
+    const { data: yaHay } = await supabase
+      .from("pagos").select("id").eq("pedido_id", id).eq("estado", "pendiente").eq("fecha_pactada", fechaPactada).limit(1);
+    if ((yaHay?.length ?? 0) > 0) {
+      return Response.json({ error: `Ya hay un cobro pendiente para el ${fechaPactada}` }, { status: 400 });
+    }
     const { data: pago, error: err } = await supabase
       .from("pagos")
       .insert({
@@ -185,7 +195,7 @@ export async function POST(
     return Response.json({ error: "Método de pago requerido" }, { status: 400 });
   }
   if (monto > deudaAntes + 0.001) {
-    return Response.json({ error: `El monto supera la deuda (S/ ${deudaAntes.toFixed(2)})` }, { status: 400 });
+    return Response.json({ error: deudaAntes > 0 ? `El monto es mayor que lo que falta pagar (S/ ${deudaAntes.toFixed(2)}).` : "Este pedido ya está pagado por completo, no hay nada por cobrar." }, { status: 400 });
   }
 
   const { data: pago, error: err } = await supabase
@@ -208,6 +218,28 @@ export async function POST(
 
   if (err || !pago) {
     return Response.json({ error: "No se pudo registrar el pago" }, { status: 500 });
+  }
+
+  // Doble clic o dos personas cobrando a la vez: si otro cobro entró antes y este ya no
+  // cabe en la deuda, o es idéntico y de hace segundos, se deshace el segundo.
+  const { data: todos } = await supabase
+    .from("pagos")
+    .select("id, monto, metodo_pago, persona_id, fecha")
+    .eq("pedido_id", id)
+    .eq("estado", "pagado");
+  const orden = (todos ?? []).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id));
+  const previos = orden.slice(0, orden.findIndex((p) => p.id === pago.id));
+  const sumaPrevia = previos.reduce((a, p) => a + Number(p.monto), 0);
+  const repetido = previos.some(
+    (p) =>
+      Number(p.monto) === monto &&
+      p.metodo_pago === body.metodo_pago &&
+      p.persona_id === user.id &&
+      Date.parse(pago.fecha) - Date.parse(p.fecha) < 10_000
+  );
+  if (repetido || sumaPrevia + monto > Number(pedido.monto_total) + 0.001) {
+    await supabase.from("pagos").delete().eq("id", pago.id);
+    return Response.json({ error: "Ese cobro ya se había registrado hace un momento. Recarga la página." }, { status: 409 });
   }
 
   // Si el pago cubre toda la deuda, sobran los cobros pendientes: se limpian.

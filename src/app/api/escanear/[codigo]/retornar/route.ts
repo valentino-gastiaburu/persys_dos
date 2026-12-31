@@ -6,7 +6,9 @@ import {
   registrarHistorialPedido,
   recalcularEstadoViaje,
   finalizarRecojo,
+  situacionRecojo,
 } from "@/lib/pedidos";
+import { emparejarRecojo } from "@/lib/recojos";
 
 const HEX8 = /^[0-9a-f]{8}$/;
 
@@ -56,6 +58,8 @@ export async function POST(
   }
   const salioDeAlmacen = u.estado === "en_viaje" || u.estado === "entregado";
 
+  if (salioDeAlmacen) await emparejarRecojo(u.id);
+
   // Asignaciones vigentes (VPU no devuelto). Si hay una de recojo, esa manda.
   const { data: vpusRaw } = await supabase
     .from("viaje_producto_unicos")
@@ -98,10 +102,15 @@ export async function POST(
   }
 
   // 1. La unidad vuelve a almacén
-  const { error: uErr } = await supabase
+  const { data: movida, error: uErr } = await supabase
     .from("productos_unicos")
     .update({ estado: "en_almacen", fecha_salida: null })
-    .eq("id", u.id);
+    .eq("id", u.id)
+    .eq("estado", u.estado)
+    .select("id");
+  if (!uErr && !movida?.length) {
+    return Response.json({ error: "Esa prenda ya fue regresada" }, { status: 409 });
+  }
   if (uErr) return Response.json({ error: "No se pudo regresar la unidad al stock" }, { status: 500 });
 
   if (vpu) {
@@ -157,15 +166,11 @@ export async function POST(
 
       if (u.estado === "almacen_espera") {
         // Liberada antes de salir: el viaje se recalcula (alistado → programado si falta).
-        if (viaje.tipo === "entrega") await recalcularEstadoViaje(viaje.id);
+        if (viaje.tipo === "entrega") await recalcularEstadoViaje(viaje.id, user.id);
       } else if (viaje.tipo === "recojo") {
         // Devolución esperada: si era la última pendiente, el recojo termina.
-        const { count: pendientes } = await supabase
-          .from("viaje_producto_unicos")
-          .select("id", { count: "exact", head: true })
-          .eq("viaje_id", viaje.id)
-          .eq("estado", "pendiente");
-        if ((pendientes ?? 0) === 0) await finalizarRecojo(viaje);
+        const sit = await situacionRecojo(viaje.id);
+        if (sit.pendientes === 0 && sit.sinUnidad === 0) await finalizarRecojo(viaje, user.id);
       } else if (!yaModificado && pedido.estado !== "cancelado" && pedido.estado !== "devuelto") {
         await supabase.from("pedidos").update({ estado: "devuelto" }).eq("id", pedido.id);
         await registrarHistorialPedido({

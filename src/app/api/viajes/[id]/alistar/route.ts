@@ -3,6 +3,7 @@ import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { recalcularEstadoViaje } from "@/lib/pedidos";
+import { apartarUnidad } from "@/lib/alistar";
 
 // POST /api/viajes/[id]/alistar
 // Escaneo de QR: asigna un producto_unico al viaje.
@@ -28,6 +29,12 @@ export async function POST(
     .eq("id", id)
     .single();
   if (!viaje) return Response.json({ error: "Viaje no encontrado" }, { status: 404 });
+  if (viaje.tipo !== "entrega") {
+    return Response.json({ error: "En un viaje de regreso no se alista: escanea las prendas que llegan" }, { status: 400 });
+  }
+  if (viaje.estado === "cancelado") {
+    return Response.json({ error: "El viaje está cancelado: no se le pueden alistar prendas" }, { status: 400 });
+  }
   if (viaje.estado === "enviado" || viaje.estado === "terminado") {
     return Response.json({ error: "El viaje ya fue enviado o terminado" }, { status: 400 });
   }
@@ -61,6 +68,7 @@ export async function POST(
     .select("id")
     .eq("viaje_id", id)
     .eq("producto_unico_id", unico.id)
+    .neq("estado", "devuelto")
     .maybeSingle();
   if (yaAlistado) {
     return Response.json({ error: "Ese producto ya fue alistado en este viaje" }, { status: 400 });
@@ -72,7 +80,7 @@ export async function POST(
   let queryDetalles = supabase
     .from("detalles_pedido")
     .select(`
-      id, producto_id, talla_stock, talla_vendida, cantidad, entalle,
+      id, producto_id, talla_stock, talla_vendida, cantidad, entalle, gamarra_modo,
       productos(imei), tallas!detalles_pedido_talla_vendida_fkey(nombre),
       tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)
     `)
@@ -85,9 +93,16 @@ export async function POST(
     queryDetalles = queryDetalles.eq("id", detalleId);
   }
 
-  const { data: detalles } = await queryDetalles;
+  const { data: todos } = await queryDetalles;
+  const detalles = (todos ?? []).filter((d) => d.gamarra_modo !== "directo");
+  if (todos?.length && detalles.length === 0) {
+    return Response.json(
+      { error: 'Ese producto se envía directo desde Gamarra. Si va a salir de la sede, primero cámbialo a "Alistar".' },
+      { status: 400 }
+    );
+  }
 
-  if (!detalles || detalles.length === 0) {
+  if (detalles.length === 0) {
     return Response.json(
       { error: "Este producto no está en el listado del viaje" },
       { status: 400 }
@@ -98,7 +113,8 @@ export async function POST(
   const { data: alistados } = await supabase
     .from("viaje_producto_unicos")
     .select("detalle_pedido_id")
-    .eq("viaje_id", id);
+    .eq("viaje_id", id)
+    .neq("estado", "devuelto");
   const contador: Record<string, number> = {};
   for (const a of alistados ?? []) {
     contador[a.detalle_pedido_id] = (contador[a.detalle_pedido_id] ?? 0) + 1;
@@ -149,32 +165,23 @@ export async function POST(
     fueEntallado = true;
   }
 
-  const { data: vpu, error: vpuErr } = await supabase
-    .from("viaje_producto_unicos")
-    .insert({
-      viaje_id: id,
-      producto_unico_id: unico.id,
-      detalle_pedido_id: detalleElegido.id,
-      estado: "alistado",
-      alistado_por: user.id,
-      fecha_alistado: new Date().toISOString(),
-    })
-    .select("*, productos_unicos(codigo_qr, talla_original, productos(imei))")
-    .single();
-
-  if (vpuErr || !vpu) {
-    return Response.json({ error: "No se pudo alistar el producto" }, { status: 500 });
+  const apartada = await apartarUnidad({
+    unico,
+    viajeId: id,
+    detalleId: detalleElegido.id,
+    tallaNueva,
+    entallado: fueEntallado,
+    userId: user.id,
+  });
+  if (!apartada) {
+    return Response.json({ error: "Otra persona acaba de tomar esa prenda. Escanea otra." }, { status: 409 });
   }
-
-  // Actualizar el único a almacén de espera y entallar si corresponde
-  await supabase
-    .from("productos_unicos")
-    .update({
-      estado: "almacen_espera",
-      talla_original: fueEntallado ? unico.talla_id : unico.talla_original,
-      talla_id: tallaNueva,
-    })
-    .eq("id", unico.id);
+  const { data: vpu } = await supabase
+    .from("viaje_producto_unicos")
+    .select("*, productos_unicos(codigo_qr, talla_original, productos(imei))")
+    .eq("viaje_id", id)
+    .eq("producto_unico_id", unico.id)
+    .single();
 
   // Kardex por entalle: la unidad sale de la talla original y entra a la nueva
   if (fueEntallado) {
@@ -216,7 +223,7 @@ export async function POST(
       : `Alistado para viaje ${viaje.id}`,
   });
 
-  await recalcularEstadoViaje(id);
+  await recalcularEstadoViaje(id, user.id);
 
   await registrarAuditoria({
     user,
@@ -225,14 +232,14 @@ export async function POST(
     entidad_ref: viaje.codigo,
     sub_entidad: "producto_unico",
     sub_entidad_id: unico.id,
-    sub_entidad_ref: vpu.productos_unicos?.codigo_qr ?? codigoQr,
+    sub_entidad_ref: vpu?.productos_unicos?.codigo_qr ?? codigoQr,
     accion: fueEntallado ? "entallar" : "alistar",
     campo: "estado",
     valor_anterior: unico.estado,
     valor_nuevo: fueEntallado ? "almacen_espera (entallado)" : "almacen_espera",
     nota: fueEntallado
-      ? `Entalló ${vpu.productos_unicos?.productos?.imei ?? codigoQr} para el viaje ${viaje.codigo} (pedido ${pedidoRef})`
-      : `Alistó ${vpu.productos_unicos?.productos?.imei ?? codigoQr} en el viaje ${viaje.codigo} (pedido ${pedidoRef})`,
+      ? `Entalló ${vpu?.productos_unicos?.productos?.imei ?? codigoQr} para el viaje ${viaje.codigo} (pedido ${pedidoRef})`
+      : `Alistó ${vpu?.productos_unicos?.productos?.imei ?? codigoQr} en el viaje ${viaje.codigo} (pedido ${pedidoRef})`,
   });
 
   return Response.json({
@@ -277,8 +284,9 @@ export async function DELETE(
   // Traer los VPU que pertenecen a este viaje
   const { data: vpus } = await supabase
     .from("viaje_producto_unicos")
-    .select("id, producto_unico_id, productos_unicos(producto_id, talla_id)")
+    .select("id, producto_unico_id")
     .eq("viaje_id", id)
+    .eq("estado", "alistado")
     .in("id", vpuIds);
 
   if (!vpus || vpus.length === 0) {
@@ -293,20 +301,7 @@ export async function DELETE(
       .update({ estado: "en_almacen", fecha_salida: null })
       .eq("id", vpu.producto_unico_id);
 
-    // Kardex: entrada al stock (se quitó del viaje y vuelve al almacén)
-    const u = (vpu.productos_unicos as unknown as { producto_id: string; talla_id: string } | null) ?? null;
-    if (u) {
-      await supabase.from("movimientos_stock").insert({
-        tipo: "entrada",
-        producto_id: u.producto_id,
-        talla_id: u.talla_id,
-        cantidad: 1,
-        referencia_tipo: "viaje",
-        referencia_id: id,
-        persona_id: user.id,
-        nota: `Producto removido del viaje ${viaje.codigo} — devuelto a stock`,
-      });
-    }
+    // Sin kardex: la unidad estaba apartada, nunca salió del almacén.
 
     // Historial
     await supabase.from("historial_producto_unicos").insert({
@@ -323,7 +318,7 @@ export async function DELETE(
   }
 
   // Recalcular estado del viaje
-  await recalcularEstadoViaje(id);
+  await recalcularEstadoViaje(id, user.id);
 
   await registrarAuditoria({
     user,

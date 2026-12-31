@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { recalcularEstadoViaje } from "@/lib/pedidos";
 
 // POST /api/viajes/[id]/gamarra-modo { detalle_id, modo: "directo" | "alistar" }
 // La encargada de almacén decide, por línea de producto Gamarra, si el producto
@@ -20,8 +21,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const supabase = getSupabase();
   const { data: viaje } = await supabase.from("viajes").select("estado").eq("id", id).single();
   if (!viaje) return Response.json({ error: "Viaje no encontrado" }, { status: 404 });
-  if (viaje.estado !== "programado") {
-    return Response.json({ error: "Solo se puede decidir mientras el viaje está programado" }, { status: 400 });
+  if (viaje.estado !== "programado" && viaje.estado !== "alistado") {
+    return Response.json({ error: "Solo se puede decidir mientras el viaje no se haya enviado" }, { status: 400 });
   }
 
   const { data: det } = await supabase
@@ -50,6 +51,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const { error: e } = await supabase.from("detalles_pedido").update({ gamarra_modo: modo }).eq("id", detalleId);
   if (e) return Response.json({ error: e.message }, { status: 500 });
+  // Si ya no queda nada por alistar en el viaje, pasa solo a alistado.
+  await recalcularEstadoViaje(id, user.id);
 
   await registrarAuditoria({
     user,

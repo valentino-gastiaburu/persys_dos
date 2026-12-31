@@ -168,7 +168,8 @@ export async function GET(
         supabase
           .from("viaje_producto_unicos")
           .select("detalle_pedido_id")
-          .in("detalle_pedido_id", detalleIds),
+          .in("detalle_pedido_id", detalleIds)
+          .neq("estado", "devuelto"),
       ]);
 
       const clienteIds = [

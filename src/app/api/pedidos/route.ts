@@ -2,8 +2,9 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { generarCodigoPedido, generarResumen, calcularTotal } from "@/lib/pedidos";
-import { validarStockLineas } from "@/lib/productos";
+import { generarCodigoPedido, cuentaPedido, refrescarPedido } from "@/lib/pedidos";
+import { validarLineas } from "@/lib/lineas";
+import { validarStockLineas, getStockVentasPorTalla, idsGamarra } from "@/lib/productos";
 import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
 
 // POST /api/pedidos — crea el pedido completo en un solo lote.
@@ -20,39 +21,24 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   const supabase = getSupabase();
 
-  const lineas: {
-    producto_id: string;
-    talla_stock: string | null;
-    talla_vendida: string | null;
-    cantidad: number;
-    precio_unitario?: number;
-    entalle?: boolean;
-    genero?: string;
-    es_extra_motorizado?: boolean;
-  }[] = body.lineas ?? [];
-  if (lineas.length === 0) {
+  if (!Array.isArray(body.lineas) || body.lineas.length === 0) {
     return Response.json({ error: "El pedido no tiene productos" }, { status: 400 });
   }
+  const val = await validarLineas(body.lineas);
+  if ("error" in val) return Response.json({ error: val.error }, { status: 400 });
+  const lineasUnicas = val.lineas;
+  const gamarraIds = await idsGamarra();
 
-  // Normalizar tallas: la talla vendida SIEMPRE queda llena (igual a la de
-  // stock si no hay entalle). El entalle es que ambas difieran.
-  for (const l of lineas) {
-    l.talla_vendida = l.entalle ? (l.talla_vendida ?? l.talla_stock) : l.talla_stock;
+  const costoEnvio = Number(body.costo_envio ?? 0);
+  if (!(costoEnvio >= 0)) return Response.json({ error: "El costo de envío no es válido" }, { status: 400 });
+  const total = lineasUnicas.reduce((a, l) => a + l.cantidad * (l.precio_unitario ?? 0), 0) + costoEnvio;
+  const primerPago = body.monto_primer_pago ? Number(body.monto_primer_pago) : 0;
+  if (!(primerPago >= 0) || primerPago > total + 0.001) {
+    return Response.json(
+      { error: `El primer pago (S/ ${primerPago.toFixed(2)}) no puede ser mayor que el total del pedido (S/ ${total.toFixed(2)})` },
+      { status: 400 }
+    );
   }
-
-  // Mergear duplicados: misma (producto_id, talla_stock, talla_vendida) → sumar cantidades.
-  const merged = new Map<string, typeof lineas[0]>();
-  for (const l of lineas) {
-    const key = `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}`;
-    const existing = merged.get(key);
-    if (existing) {
-      existing.cantidad += Number(l.cantidad);
-      existing.precio_unitario = Number(l.precio_unitario ?? existing.precio_unitario ?? 0);
-    } else {
-      merged.set(key, { ...l });
-    }
-  }
-  const lineasUnicas = [...merged.values()];
 
   const { conflictos } = await validarStockLineas(lineasUnicas);
   if (conflictos.length > 0) {
@@ -83,7 +69,7 @@ export async function POST(request: NextRequest) {
       ciudad: body.ciudad || null,
       ubicacion_maps: body.ubicacion_maps || null,
       canal_venta: body.canal_venta || "whatsapp",
-      costo_envio: Number(body.costo_envio ?? 0),
+      costo_envio: costoEnvio,
       metodo_pago: body.metodo_pago || null,
       partes_a_pagar: Number(body.partes_a_pagar ?? 1),
       monto_primer_pago: body.monto_primer_pago ? Number(body.monto_primer_pago) : null,
@@ -111,9 +97,10 @@ export async function POST(request: NextRequest) {
       entalle: Boolean(tallaStock && tallaVendida && tallaStock !== tallaVendida),
       cantidad: Number(l.cantidad),
       precio_unitario: precioUnitario,
-      subtotal: Number(l.cantidad) * precioUnitario,
+      subtotal: l.cantidad * precioUnitario,
       genero: l.genero || "dama",
       es_extra_motorizado: Boolean(l.es_extra_motorizado),
+      gamarra_modo: l.gamarra_modo ?? null,
       anadido_por: user.id,
     };
   });
@@ -127,35 +114,11 @@ export async function POST(request: NextRequest) {
   // "Guardar Pedido": el pedido nace como SOLICITADO (reserva stock), NO como
   // confirmado. La confirmación (crea el viaje + primer pago) la hace la
   // vendedora después con el botón "Confirmar pedido".
+  await refrescarPedido(pedido.id);
   if (body.confirmar) {
-    const { data: detallesData, error: errTotales } = await supabase
-      .from("detalles_pedido")
-      .select("producto_id, cantidad, talla_vendida, genero, es_extra_motorizado, subtotal, tallas!detalles_pedido_talla_vendida_fkey(nombre)")
-      .eq("pedido_id", pedido.id)
-      .eq("estado", "activo");
-    if (errTotales) {
-      await supabase.from("detalles_pedido").delete().eq("pedido_id", pedido.id);
-      await supabase.from("pedidos").delete().eq("id", pedido.id);
-      return Response.json({ error: "No se pudo calcular el total" }, { status: 500 });
-    }
-
-    const dets = (detallesData ?? []).map((d: any) => ({
-      ...d,
-      talla: d.tallas?.nombre ?? null,
-    }));
-    const resumen = await generarResumen(dets);
-    const montoTotal = calcularTotal(
-      dets.map((d) => ({ subtotal: Number(d.subtotal ?? 0) })),
-      Number(pedido.costo_envio ?? 0)
-    );
-
     const { data: solicitado, error: errSolicitado } = await supabase
       .from("pedidos")
-      .update({
-        estado: "solicitado",
-        resumen_productos: resumen,
-        monto_total: montoTotal,
-      })
+      .update({ estado: "solicitado" })
       .eq("id", pedido.id)
       .select()
       .single();
@@ -163,6 +126,19 @@ export async function POST(request: NextRequest) {
       await supabase.from("detalles_pedido").delete().eq("pedido_id", pedido.id);
       await supabase.from("pedidos").delete().eq("id", pedido.id);
       return Response.json({ error: "No se pudo crear el pedido" }, { status: 500 });
+    }
+    // Si dos personas guardan a la vez la última prenda, las dos pasaron la validación de
+    // arriba. Ahora que ya reserva, se vuelve a mirar: si el stock quedó negativo se deshace.
+    const stockFinal = await getStockVentasPorTalla();
+    const sobrevendido = lineasUnicas.some(
+      (l) => l.talla_stock && (l.gamarra_modo === "alistar" || !gamarraIds.has(l.producto_id)) && (stockFinal[`${l.producto_id}|${l.talla_stock}`] ?? 0) < 0
+    );
+    if (sobrevendido) {
+      await supabase.from("pedidos").delete().eq("id", pedido.id);
+      return Response.json(
+        { error: "Otra persona acaba de reservar esa misma prenda. Revisa el stock e intenta de nuevo." },
+        { status: 409 }
+      );
     }
     await registrarAuditoria({
       user,
@@ -278,7 +254,7 @@ export async function GET(request: NextRequest) {
       cliente_telefono: p.clientes?.telefono ?? null,
       vendedora_nombre: p.vendedora?.nombre ?? null,
       total_pagado: pagado,
-      deuda: Number(p.monto_total) - pagado,
+      ...cuentaPedido(p.estado, Number(p.monto_total), pagado),
       retraso: r ?? null,
     };
   });

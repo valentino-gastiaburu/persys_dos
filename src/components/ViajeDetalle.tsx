@@ -64,6 +64,8 @@ type Viaje = {
   fecha: string | null;
   fecha_devolucion: string | null;
   observaciones: string | null;
+  sin_registrar?: number;
+  cambio?: { fecha: string; persona: string | null; que: string; antes: string | null; despues: string | null } | null;
 };
 
 type StockDisponible = {
@@ -105,6 +107,10 @@ function FotoProducto({ item, onAbrir }: { item: Item; onAbrir: (i: Item) => voi
     </span>
   );
 }
+
+const fechaCorta = (f: string | null) => (f ? f.slice(0, 10).split("-").reverse().join("/") : "—");
+// La bitácora guarda "Vestido (M) x1 a 99.00"; a almacén no le hace falta el precio.
+const sinPrecio = (t: string | null) => (t ? t.replace(/ a \d+\.\d{2}(?=,|$)/g, "") : "—");
 
 // "2026-12-30" -> "miércoles 30/12/2026" (sin pasar por la zona horaria del equipo).
 function fechaViaje(f: string | null | undefined) {
@@ -458,7 +464,10 @@ export default function ViajeDetalle() {
     const devueltos = alistados.filter((a) => a.estado === "devuelto");
     const totalEsperados = alistados.length;
     const totalDevueltos = devueltos.length;
-    const todosDevueltos = totalEsperados > 0 && totalDevueltos === totalEsperados;
+    // Prendas Gamarra que salieron directo no tienen QR: su llegada se confirma a mano.
+    const sinQr = Math.max(0, items.reduce((a, i) => a + i.cantidad, 0) - totalEsperados);
+    const todosDevueltos =
+      viaje.estado === "terminado" || (totalEsperados > 0 && totalDevueltos === totalEsperados && sinQr === 0);
     const recojoActivo = viaje.estado === "programado" || viaje.estado === "alistado";
 
     async function escanearRetorno(codigoQr: string) {
@@ -568,6 +577,17 @@ export default function ViajeDetalle() {
           </div>
         </div>
 
+        {(viaje.sin_registrar ?? 0) > 0 && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <p className="font-semibold">
+              Falta registrar la devolución de {viaje.sin_registrar === 1 ? "1 prenda" : `${viaje.sin_registrar} prendas`}
+            </p>
+            <p className="mt-0.5 text-xs">
+              Si ya llegó a almacén, regístrala aquí. Si todavía no llega, avísale a la vendedora para que hable con la clienta.
+            </p>
+          </div>
+        )}
+
         {msg && (
           <div
             className={`mb-4 rounded-lg border px-4 py-2 text-sm ${
@@ -581,7 +601,7 @@ export default function ViajeDetalle() {
         )}
 
         {/* Botón escanear */}
-        {recojoActivo && !todosDevueltos && (
+        {recojoActivo && pendientes.length > 0 && (
           <div className="mb-4 flex flex-wrap gap-2">
             {!scannerActivo ? (
               <Button onClick={iniciarScannerRetorno}>📷 Escanear producto</Button>
@@ -692,6 +712,35 @@ export default function ViajeDetalle() {
           </div>
         </section>
 
+        {recojoActivo && sinQr > 0 && (
+          <div className="mb-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-900">
+            <p className="font-semibold">{sinQr} prenda(s) sin QR (salieron directo desde Gamarra)</p>
+            <ul className="mt-1 list-disc pl-5">
+              {items.filter((i) => i.es_gamarra).map((i) => (
+                <li key={i.detalle_id}>
+                  {i.nombre} · x{i.cantidad}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs">
+              {pendientes.length > 0
+                ? "Primero escanea las que sí tienen QR; luego podrás confirmar estas."
+                : "Cuando lleguen, confírmalo aquí. Si se quedan en la sede, crea sus unidades en Stock."}
+            </p>
+            {pendientes.length === 0 && (
+              <Button
+                size="sm"
+                className="mt-2"
+                onClick={() => {
+                  if (window.confirm("¿Confirmas que llegaron todas las prendas de este recojo?")) cambiarEstado("terminado");
+                }}
+              >
+                Confirmar que llegó
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Estado del recojo */}
         <div className="flex flex-wrap gap-2">
           {todosDevueltos ? (
@@ -702,7 +751,7 @@ export default function ViajeDetalle() {
           ) : (
             <span className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-700">
               <span className="h-2 w-2 rounded-full bg-amber-500" />
-              Pendiente de recoger {totalEsperados - totalDevueltos} producto(s)
+              Pendiente de recoger {totalEsperados - totalDevueltos + (viaje.estado === "terminado" ? 0 : sinQr)} producto(s)
             </span>
           )}
         </div>
@@ -804,6 +853,29 @@ export default function ViajeDetalle() {
         </div>
       </div>
       <ErrorBanner message={error} />
+
+      {viaje.cambio && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-semibold">Este viaje se modificó después de que empezaste a alistarlo</p>
+          <p className="mt-0.5 text-xs text-amber-700">
+            {viaje.cambio.persona ? `${viaje.cambio.persona} · ` : ""}
+            {new Date(viaje.cambio.fecha).toLocaleString("es-PE", { timeZone: "America/Lima", dateStyle: "short", timeStyle: "short" })}
+          </p>
+          {viaje.cambio.que === "fecha" ? (
+            <p className="mt-2">
+              La fecha de entrega cambió{viaje.cambio.antes ? ` del ${fechaCorta(viaje.cambio.antes)}` : ""} al{" "}
+              <strong>{fechaCorta(viaje.cambio.despues)}</strong>.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-0.5">
+              <p>Antes: {sinPrecio(viaje.cambio.antes)}</p>
+              <p>
+                Ahora: <strong>{sinPrecio(viaje.cambio.despues)}</strong>
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {msg && (
         <div
@@ -1056,7 +1128,7 @@ export default function ViajeDetalle() {
                         <span className="inline-flex items-center gap-1 rounded-full bg-cyan-100 px-2 py-0.5 text-xs font-semibold text-cyan-700">
                           Directo desde Gamarra · sin escaneo
                         </span>
-                        {viaje.estado === "programado" && (item.stock_almacen ?? 0) > 0 && (
+                        {(viaje.estado === "programado" || viaje.estado === "alistado") && (item.stock_almacen ?? 0) > 0 && (
                           <button
                             type="button"
                             onClick={() => elegirModoGamarra(item.detalle_id, "alistar")}
@@ -1115,7 +1187,7 @@ export default function ViajeDetalle() {
                           {item.es_gamarra && (
                             <span className="mb-1 block">
                               <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-700">Gamarra</span>
-                              {viaje.estado === "programado" && item.alistados === 0 && (
+                              {(viaje.estado === "programado" || viaje.estado === "alistado") && item.alistados === 0 && (
                                 <button
                                   type="button"
                                   onClick={() => elegirModoGamarra(item.detalle_id, "directo")}
@@ -1278,17 +1350,27 @@ export default function ViajeDetalle() {
           >
             {guardando ? "Guardando..." : "Alistar"}
           </Button>
+          {viaje.estado === "programado" && aEscanear.length === 0 && items.length > 0 && !incompleto && (
+            <Button variant="secondary" onClick={() => cambiarEstado("alistado")}>
+              Marcar alistado (nada que escanear)
+            </Button>
+          )}
           {viaje.estado === "alistado" && !incompleto && pendientes.length === 0 && (
             <Button variant="success" onClick={() => cambiarEstado("enviado")}>
               Enviar
             </Button>
           )}
-          {viaje.estado === "enviado" && (
-            <Button variant="success" onClick={() => cambiarEstado("terminado")}>
-              Marcar entregado
-            </Button>
-          )}
         </div>
+      )}
+      {viaje.estado === "enviado" && (
+        <Button
+          variant="success"
+          onClick={() => {
+            if (window.confirm("¿Confirmas que la clienta ya recibió este viaje?")) cambiarEstado("terminado");
+          }}
+        >
+          Marcar entregado
+        </Button>
       )}
 
       <Modal open={fotoGrande !== null} onClose={() => setFotoGrande(null)} title={fotoGrande?.nombre ?? "Foto"}>

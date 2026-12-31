@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, apiConfirmando } from "@/lib/api";
 import { Button, Input, Select, Badge, Spinner, ErrorBanner } from "@/components/ui";
 import MensajesMotorizado from "./_mensajes";
 
@@ -38,6 +38,7 @@ const ESTADO_LABEL: Record<string, string> = {
 const TRANSICIONES: Record<string, { atras: string[]; adelante: string[] }> = {
   solicitado: { atras: [], adelante: ["confirmado", "cancelado"] },
   confirmado: { atras: ["solicitado"], adelante: ["cancelado"] },
+  alistado: { atras: ["solicitado"], adelante: ["cancelado"] },
 };
 
 type PedidoRow = {
@@ -51,6 +52,7 @@ type PedidoRow = {
   monto_total: number;
   total_pagado: number;
   deuda: number;
+  saldo_a_favor?: number;
   partes_a_pagar: number;
   vendedora_nombre: string | null;
   retraso: { entrega: boolean; recojo: boolean } | null;
@@ -104,16 +106,14 @@ export default function PedidosPage() {
   }
 
   async function cambiarEstado(p: PedidoRow, nuevoEstado: string) {
-    const aviso =
-      nuevoEstado === "cancelado"
-        ? "¿Cancelar este pedido?"
-        : "¿Volver a Solicitar? (revertir de Confirmado a Solicitado)";
-    if (!window.confirm(aviso)) return;
     setError(null);
-    const { error } = await api(`/api/pedidos/${p.id}/estado`, {
+    const { error, desistio } = await apiConfirmando(`/api/pedidos/${p.id}/estado`, {
       method: "POST",
-      body: JSON.stringify({ estado: nuevoEstado }),
+      body: { estado: nuevoEstado },
+      pregunta: nuevoEstado === "cancelado" ? `¿Cancelar el pedido ${p.codigo}?` : `¿Regresar el pedido ${p.codigo} a "Solicitado"?`,
+      siempre: true,
     });
+    if (desistio) return;
     if (error) setError(error);
     else cargar();
   }
@@ -269,6 +269,12 @@ export default function PedidosPage() {
                           S/ {Number(p.deuda).toFixed(2)}
                         </span>
                       )
+                    ) : Number(p.saldo_a_favor) > 0 ? (
+                      <span className="font-medium text-amber-600" title="La clienta pagó de más: hay que devolverle o usarlo en otro pedido">
+                        A favor S/ {Number(p.saldo_a_favor).toFixed(2)}
+                      </span>
+                    ) : p.estado === "cancelado" ? (
+                      <span className="text-slate-400">—</span>
                     ) : (
                       <span className="font-medium text-emerald-600">Pagado</span>
                     )}

@@ -37,6 +37,9 @@ type Viaje = {
   tipo: string;
   estado: string;
   retrasado?: boolean;
+  sin_registrar?: number; // prendas de un regreso que ya debían estar registradas
+  modificado?: boolean; // cambió después de que almacén empezó a alistarlo
+  solo_gamarra_directo?: boolean;
   fecha: string | null;
   fecha_devolucion: string | null;
   cliente_nombre: string | null;
@@ -65,9 +68,11 @@ function ViajeRow({
       ? "bg-red-50"
       : esHistorial
         ? "bg-slate-100 opacity-80"
-        : esHoy
-          ? "bg-blue-50"
-          : "";
+        : v.solo_gamarra_directo
+          ? "bg-cyan-50"
+          : esHoy
+            ? "bg-blue-50"
+            : "";
   return (
     <tr
       onClick={onClick}
@@ -81,6 +86,21 @@ function ViajeRow({
         {esHoy && (
           <span className="ml-2 inline-block rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
             Hoy
+          </span>
+        )}
+        {v.modificado && (
+          <span className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">
+            Modificado
+          </span>
+        )}
+        {(v.sin_registrar ?? 0) > 0 && (
+          <span className="ml-2 inline-block rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">
+            Falta registrar devolución
+          </span>
+        )}
+        {v.solo_gamarra_directo && !esCancelado && !esHistorial && (
+          <span className="ml-2 inline-block rounded-full bg-cyan-100 px-2 py-0.5 text-xs font-semibold text-cyan-700">
+            Directo Gamarra
           </span>
         )}
         {esCancelado && (
@@ -208,6 +228,7 @@ export default function AlmacenLista() {
   const retornoIds = new Set(viajesConRetorno.map((v) => v.id));
   const viajesHoy = viajes.filter((v) => v.fecha === hoy && v.estado !== "cancelado" && !retornoIds.has(v.id));
   const viajesOtros = viajes.filter((v) => v.fecha !== hoy && v.estado !== "cancelado" && !retornoIds.has(v.id));
+  const sinRegistrar = viajes.filter((v) => (v.sin_registrar ?? 0) > 0);
   const viajesCancelados = viajes.filter((v) => v.estado === "cancelado");
 
   return (
@@ -242,6 +263,25 @@ export default function AlmacenLista() {
         <p className="py-10 text-center text-sm text-slate-400">No hay viajes.</p>
       ) : (
         <>
+          {sinRegistrar.length > 0 && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <p className="font-semibold">
+                {sinRegistrar.length === 1
+                  ? "Hay 1 devolución que falta registrar"
+                  : `Hay ${sinRegistrar.length} devoluciones que faltan registrar`}
+              </p>
+              <p className="mt-0.5 text-xs">
+                Si las prendas ya llegaron, ábrela y regístralas. Si todavía no llegan, avísale a la vendedora.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {sinRegistrar.map((v) => (
+                  <Button key={v.id} size="sm" variant="secondary" onClick={() => router.push(`/almacen/${v.id}`)}>
+                    {v.pedido_codigo ?? v.codigo} · {v.sin_registrar === 1 ? "1 prenda" : `${v.sin_registrar} prendas`}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <TablaViajes viajes={viajesHoy} titulo="Viajes de hoy" router={router} hoy={hoy} />
           <TablaViajes viajes={viajesOtros} titulo="Otros viajes" router={router} hoy={hoy} />
           <TablaViajes viajes={viajesCancelados} titulo="Cancelados" router={router} hoy={hoy} />

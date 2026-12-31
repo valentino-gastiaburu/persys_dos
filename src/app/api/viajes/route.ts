@@ -2,18 +2,11 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
-import {
-  generarCodigoViaje,
-  recalcularTotalViaje,
-  calcularTotalPedido,
-  syncEstadoPedidoPorViajes,
-  generarResumen,
-  registrarHistorialPedido,
-  getDetallesActivos,
-  idsPedidosOcultos,
-} from "@/lib/pedidos";
+import { cambiosTrasAlistar, generarCodigoViaje, recalcularEstadoViaje, recalcularTotalViaje, refrescarPedido, asegurarCobroPendiente, finalizarRecojo, situacionRecojo, idsPedidosOcultos } from "@/lib/pedidos";
+import { validarLineas } from "@/lib/lineas";
+import { agregarLineasRecojo, deshacerLineasRecojo, validarRecojo } from "@/lib/recojos";
 import { validarStockLineas, stockAlmacenPorLinea } from "@/lib/productos";
-import { obtenerFechaHoyLima, esRetrasado } from "@/lib/retraso";
+import { obtenerFechaHoyLima, esRetrasado, devolucionSinRegistrar } from "@/lib/retraso";
 
 // POST /api/viajes — crea un viaje extra sobre un pedido.
 // Body para tipo "entrega" (agregar productos):
@@ -41,6 +34,12 @@ export async function POST(request: NextRequest) {
   if (!pedido) return Response.json({ error: "Pedido no encontrado" }, { status: 404 });
 
   if (tipo === "entrega") {
+    if (["borrador", "solicitado"].includes(pedido.estado)) {
+      return Response.json({ error: "Primero confirma el pedido: al confirmarlo se crea su viaje de entrega." }, { status: 400 });
+    }
+    if (["cancelado", "devuelto", "cerrado"].includes(pedido.estado)) {
+      return Response.json({ error: `El pedido está ${pedido.estado}: no se le pueden agregar entregas. Crea un pedido nuevo.` }, { status: 400 });
+    }
     // Bloquear solo si ya hay un viaje de entrega sin enviar (programado/alistado).
     // En ese caso se agregan productos al viaje existente.
     const { data: viajesEntregaPendientes } = await supabase
@@ -57,22 +56,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const lineas: {
-      producto_id: string;
-      talla_stock: string | null;
-      talla_vendida: string | null;
-      cantidad: number;
-      precio_unitario?: number;
-      entalle?: boolean;
-      genero?: string;
-      es_extra_motorizado?: boolean;
-    }[] = body.lineas ?? [];
-    if (lineas.length === 0) {
+    if (!Array.isArray(body.lineas) || body.lineas.length === 0) {
       return Response.json({ error: "El viaje no tiene productos" }, { status: 400 });
     }
-    for (const l of lineas) {
-      l.talla_vendida = l.entalle ? (l.talla_vendida ?? l.talla_stock) : l.talla_stock;
-    }
+    const val = await validarLineas(body.lineas);
+    if ("error" in val) return Response.json({ error: val.error }, { status: 400 });
+    const lineas = val.lineas;
     const { conflictos } = await validarStockLineas(lineas);
     if (conflictos.length > 0) {
       return Response.json(
@@ -85,6 +74,7 @@ export async function POST(request: NextRequest) {
       body.costo_envio !== undefined
         ? Number(body.costo_envio)
         : Number((pedido as any).costo_envio ?? 0);
+    if (!(costoEnvio >= 0)) return Response.json({ error: "El costo de envío no es válido" }, { status: 400 });
     const direccion = body.direccion || pedido.direccion_entrega || null;
     const viajeCodigo = await generarCodigoViaje();
     const { data: viaje, error: viajeErr } = await supabase
@@ -123,6 +113,7 @@ export async function POST(request: NextRequest) {
         subtotal: Number(l.cantidad) * precioUnitario,
         genero: l.genero || "dama",
         es_extra_motorizado: Boolean(l.es_extra_motorizado),
+        gamarra_modo: l.gamarra_modo ?? null,
         anadido_por: user.id,
         confirmado_el: new Date().toISOString(),
       };
@@ -134,7 +125,8 @@ export async function POST(request: NextRequest) {
     }
 
     const total = await recalcularTotalViaje(viaje.id, "entrega", costoEnvio);
-    await refrescarPedido(pedido.id, user.id);
+    await recalcularEstadoViaje(viaje.id, user.id);
+    await asegurarCobroPendiente(pedido.id, user.id, viaje.fecha);
 
     await registrarAuditoria({
       user,
@@ -153,7 +145,7 @@ export async function POST(request: NextRequest) {
   }
 
   // tipo === "recojo"
-  if (!["enviado", "entregado", "esperando_devolucion", "esperando_cambio", "cerrado"].includes(pedido.estado)) {
+  if (!["enviado", "entregado", "esperando_devolucion", "esperando_cambio", "cerrado", "confirmado", "alistado", "devuelto"].includes(pedido.estado)) {
     return Response.json(
       { error: "Solo se pueden registrar devoluciones en pedidos ya entregados" },
       { status: 400 }
@@ -163,35 +155,9 @@ export async function POST(request: NextRequest) {
   if (!["devolucion", "cambio"].includes(motivo)) {
     return Response.json({ error: "Indica un motivo de regreso (devolución o cambio)" }, { status: 400 });
   }
-  const lineas: { detalle_id: string; cantidad: number; precio_devolucion?: number }[] = body.lineas ?? [];
-  if (lineas.length === 0) {
-    return Response.json({ error: "El viaje de regreso no tiene productos" }, { status: 400 });
-  }
-  const ids = lineas.map((l) => l.detalle_id);
-  const { data: orig } = await supabase
-    .from("detalles_pedido")
-    .select("*")
-    .in("id", ids);
-  const porId = new Map((orig ?? []).map((d: any) => [d.id, d]));
-  for (const l of lineas) {
-    const d = porId.get(l.detalle_id);
-    if (!d || d.pedido_id !== pedido.id) {
-      return Response.json({ error: "Línea de producto inválida" }, { status: 400 });
-    }
-    if (d.estado !== "activo") {
-      return Response.json({ error: "El producto ya fue devuelto" }, { status: 400 });
-    }
-    const cant = Number(l.cantidad);
-    if (!cant || cant <= 0) {
-      return Response.json({ error: "Indica una cantidad válida a devolver" }, { status: 400 });
-    }
-    if (cant > Number(d.cantidad)) {
-      return Response.json(
-        { error: `No puedes devolver ${cant} si solo hay ${d.cantidad}` },
-        { status: 400 }
-      );
-    }
-  }
+  const valR = await validarRecojo(pedido.id, body.lineas);
+  if ("error" in valR) return Response.json({ error: valR.error }, { status: 400 });
+  const lineas = valR.lineas;
 
   const viajeCodigo = await generarCodigoViaje();
   const { data: viaje, error: viajeErr } = await supabase
@@ -214,89 +180,34 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "No se pudo crear el viaje" }, { status: 500 });
   }
 
-  for (const l of lineas) {
-    const d: any = porId.get(l.detalle_id);
-    const precioDev = Number(l.precio_devolucion ?? d.precio_unitario);
-    const cant = Number(l.cantidad);
-
-    // Insertar detalle del recojo y capturar su ID para vincular VPU
-    const { data: nuevoDetalle } = await supabase
-      .from("detalles_pedido")
-      .insert({
-        pedido_id: pedido.id,
-        viaje_id: viaje.id,
-        devolucion_de: d.id,
-        producto_id: d.producto_id,
-        talla_stock: d.talla_stock,
-        talla_vendida: d.talla_vendida,
-        entalle: d.entalle,
-        cantidad: cant,
-        precio_unitario: precioDev,
-        subtotal: cant * precioDev,
-        genero: d.genero,
-        es_extra_motorizado: d.es_extra_motorizado,
-        estado: "pendiente_devolucion",
-        anadido_por: user.id,
-      })
-      .select("id")
-      .single();
-
-    // Pre-popular viaje_producto_unicos: buscar los productos únicos que fueron
-    // entregados originalmente para este detalle y asignarlos como "pendientes"
-    // de devolución en el viaje de recojo.
-    if (d.viaje_id && nuevoDetalle) {
-      const { data: vpuOriginales } = await supabase
-        .from("viaje_producto_unicos")
-        .select("producto_unico_id")
-        .eq("viaje_id", d.viaje_id)
-        .eq("detalle_pedido_id", d.id)
-        .eq("estado", "enviado");
-
-      // Tomar solo los que coincidan con la cantidad a devolver
-      const aDevolver = (vpuOriginales ?? []).slice(0, cant);
-      if (aDevolver.length > 0) {
-        await supabase.from("viaje_producto_unicos").insert(
-          aDevolver.map((vpu) => ({
-            viaje_id: viaje.id,
-            producto_unico_id: vpu.producto_unico_id,
-            detalle_pedido_id: nuevoDetalle.id,
-            estado: "pendiente" as const,
-            alistado_por: user.id,
-          }))
-        );
-      }
-    }
-
-    const nuevaCant = Number(d.cantidad) - cant;
-    if (nuevaCant <= 0) {
-      // Devuelto todo: la línea queda oculta (sale del pedido) pero conserva su
-      // cantidad/subtotal originales como historial del viaje de ida.
-      await supabase
-        .from("detalles_pedido")
-        .update({ estado: "oculto" })
-        .eq("id", d.id);
-    } else {
-      await supabase
-        .from("detalles_pedido")
-        .update({
-          cantidad: nuevaCant,
-          subtotal: nuevaCant * Number(d.precio_unitario || 0),
-          estado: "activo",
-        })
-        .eq("id", d.id);
-    }
-    if (d.viaje_id) {
-      const { data: vOrigen } = await supabase
-        .from("viajes")
-        .select("costo_envio")
-        .eq("id", d.viaje_id)
-        .maybeSingle();
-      await recalcularTotalViaje(d.viaje_id, "entrega", Number(vOrigen?.costo_envio ?? 0));
-    }
+  const errLineas = await agregarLineasRecojo({ id: viaje.id, pedido_id: pedido.id }, lineas, user.id);
+  if (errLineas) {
+    await deshacerLineasRecojo(viaje.id, true);
+    await supabase.from("viajes").delete().eq("id", viaje.id);
+    return Response.json({ error: errLineas }, { status: 500 });
   }
-
   await recalcularTotalViaje(viaje.id, "recojo", 0);
-  await refrescarPedido(pedido.id, user.id);
+
+  // Pedido "devuelto" (almacén ya recibió prendas con el escáner): este recojo lo regulariza.
+  // Si todo lo que lista ya está en almacén, queda terminado de una vez.
+  const sit = await situacionRecojo(viaje.id);
+  if (sit.recibidas > 0 && sit.pendientes === 0 && sit.sinUnidad === 0) {
+    await finalizarRecojo({ id: viaje.id, pedido_id: pedido.id }, user.id);
+  }
+  let regularizado = false;
+  if (pedido.estado === "devuelto") {
+    const { data: vs } = await supabase.from("viajes").select("id, tipo").eq("pedido_id", pedido.id).neq("estado", "cancelado");
+    const { data: us } = await supabase
+      .from("viaje_producto_unicos")
+      .select("producto_unico_id, viaje_id, estado, fecha_enviado")
+      .in("viaje_id", (vs ?? []).map((v) => v.id));
+    const recojos = new Set((vs ?? []).filter((v) => v.tipo === "recojo").map((v) => v.id));
+    const cubiertas = new Set((us ?? []).filter((u) => recojos.has(u.viaje_id)).map((u) => u.producto_unico_id));
+    regularizado = !(us ?? []).some(
+      (u) => !recojos.has(u.viaje_id) && u.estado === "devuelto" && u.fecha_enviado && !cubiertas.has(u.producto_unico_id)
+    );
+  }
+  await refrescarPedido(pedido.id, user.id, "Viaje de regreso creado", regularizado);
 
   await registrarAuditoria({
     user,
@@ -312,37 +223,6 @@ export async function POST(request: NextRequest) {
   });
 
   return Response.json({ viaje }, { status: 201 });
-}
-
-// Recalcula resumen, total y estado del pedido tras cambios en sus viajes.
-async function refrescarPedido(pedidoId: string, userId: string) {
-  const supabase = getSupabase();
-  const detalles = await getDetallesActivos(pedidoId);
-  const resumen = await generarResumen(
-    detalles.map((d: any) => ({
-      producto_id: d.producto_id,
-      cantidad: d.cantidad,
-      talla: d.talla_vendida_nombre ?? null,
-      genero: d.genero,
-      es_extra_motorizado: d.es_extra_motorizado,
-    }))
-  );
-  const nuevoEstado = await syncEstadoPedidoPorViajes(pedidoId);
-  const montoTotal = await calcularTotalPedido(pedidoId);
-  const { data: pedido } = await supabase.from("pedidos").select("estado").eq("id", pedidoId).single();
-  if (pedido && pedido.estado !== nuevoEstado) {
-    await registrarHistorialPedido({
-      pedido_id: pedidoId,
-      estado_anterior: pedido.estado,
-      estado_nuevo: nuevoEstado,
-      persona_id: userId,
-      motivo: "Actualización de viajes",
-    });
-  }
-  await supabase
-    .from("pedidos")
-    .update({ estado: nuevoEstado, monto_total: montoTotal, resumen_productos: resumen })
-    .eq("id", pedidoId);
 }
 
 // GET /api/viajes?fecha=YYYY-MM-DD&estado= — lista viajes para el almacén
@@ -427,7 +307,7 @@ export async function GET(request: NextRequest) {
     // aviso de "Pendiente a devolver" debe desaparecer.
     const vpuNoDevueltos = (vpuRows ?? []).filter((v) => v.estado !== "devuelto");
     const vpPorDetalle: Record<string, number> = {};
-    for (const vpu of vpuRows ?? []) {
+    for (const vpu of vpuNoDevueltos) {
       alistadosPorViaje[vpu.viaje_id] = (alistadosPorViaje[vpu.viaje_id] ?? 0) + 1;
     }
     for (const vpu of vpuNoDevueltos) {
@@ -470,8 +350,65 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Viajes de entrega activos cuyas líneas son todas Gamarra que salen directo desde Gamarra:
+  // no hay nada que alistar (se ven distinto en la lista y no se escanean).
+  const soloDirecto = new Set<string>();
+  const idsActivos = (data ?? [])
+    .filter((v: any) => v.tipo === "entrega" && (v.estado === "programado" || v.estado === "alistado"))
+    .map((v: any) => v.id as string);
+  if (idsActivos.length > 0) {
+    const [{ data: lns }, { data: vps }] = await Promise.all([
+      supabase
+        .from("detalles_pedido")
+        .select("id, viaje_id, producto_id, talla_stock, talla_vendida, gamarra_modo, estado, productos(es_dropship)")
+        .in("viaje_id", idsActivos)
+        .not("estado", "in", "(oculto,devuelto,pendiente_devolucion)"),
+      supabase
+        .from("viaje_producto_unicos")
+        .select("detalle_pedido_id")
+        .in("viaje_id", idsActivos)
+        .neq("estado", "devuelto"),
+    ]);
+    const conVpu = new Set((vps ?? []).map((x: any) => x.detalle_pedido_id));
+    const stockLn = await stockAlmacenPorLinea(
+      (lns ?? [])
+        .filter((l: any) => l.productos?.es_dropship === true)
+        .map((l: any) => ({ id: l.id, producto_id: l.producto_id, talla_stock: l.talla_stock, talla_vendida: l.talla_vendida }))
+    );
+    const porViaje: Record<string, boolean> = {};
+    for (const l of (lns ?? []) as any[]) {
+      const esGam = l.productos?.es_dropship === true;
+      const modo = !esGam
+        ? null
+        : l.gamarra_modo ?? (conVpu.has(l.id) ? "alistar" : (stockLn[l.id] ?? 0) > 0 ? null : "directo");
+      const directa = esGam && modo === "directo";
+      porViaje[l.viaje_id] = (porViaje[l.viaje_id] ?? true) && directa;
+    }
+    for (const [vid, ok] of Object.entries(porViaje)) if (ok) soloDirecto.add(vid);
+  }
+
+  // Regresos: cuántas prendas se esperan y cuántas ya registró almacén.
+  const pedidas: Record<string, number> = {};
+  const recibidas: Record<string, number> = {};
+  const idsRegreso = (data ?? [])
+    .filter((v: any) => v.tipo === "recojo" && ["programado", "alistado"].includes(v.estado))
+    .map((v: any) => v.id as string);
+  if (idsRegreso.length > 0) {
+    const [{ data: ls }, { data: us }] = await Promise.all([
+      supabase.from("detalles_pedido").select("viaje_id, cantidad").in("viaje_id", idsRegreso).eq("estado", "pendiente_devolucion"),
+      supabase.from("viaje_producto_unicos").select("viaje_id").in("viaje_id", idsRegreso).eq("estado", "devuelto"),
+    ]);
+    for (const l of ls ?? []) pedidas[l.viaje_id] = (pedidas[l.viaje_id] ?? 0) + Number(l.cantidad);
+    for (const u of us ?? []) recibidas[u.viaje_id] = (recibidas[u.viaje_id] ?? 0) + 1;
+  }
+  const [hoyLima, cambios] = await Promise.all([obtenerFechaHoyLima(), cambiosTrasAlistar(idsActivos)]);
+
   const viajes = (data ?? []).map((v: any) => ({
     ...v,
+    retrasado: esRetrasado(v.estado, v.fecha, hoyLima),
+    sin_registrar: devolucionSinRegistrar(v, pedidas[v.id] ?? 0, recibidas[v.id] ?? 0, hoyLima),
+    modificado: Boolean(cambios[v.id]),
+    solo_gamarra_directo: soloDirecto.has(v.id),
     cliente_nombre: v.pedidos?.clientes
       ? `${v.pedidos.clientes.nombre}${v.pedidos.clientes.apellido ? " " + v.pedidos.clientes.apellido : ""}`
       : null,

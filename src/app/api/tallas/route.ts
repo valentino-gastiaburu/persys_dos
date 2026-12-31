@@ -52,6 +52,8 @@ export async function GET(request: NextRequest) {
         tipo: t.tipo,
         cantidad: conteo[t.id] ?? 0,
         cantidad_ventas: esGamarra ? SIN_LIMITE : (stockVentas[`${productoId}|${t.id}`] ?? 0),
+        // Gamarra: unidades libres en la sede (almacén) de esa talla, para poder elegir "desde sede".
+        stock_sede: esGamarra ? Math.max(0, stockVentas[`${productoId}|${t.id}`] ?? 0) : undefined,
       })),
     });
   }

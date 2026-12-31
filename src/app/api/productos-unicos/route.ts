@@ -49,7 +49,8 @@ export async function GET() {
 
   const filas = (data ?? []).map((r) => {
     const id = r.id as string;
-    const asig = asigMap.get(id);
+    // Libre en almacén = sin viaje: el último en que estuvo ya no es suyo.
+    const asig = r.estado === "en_almacen" ? undefined : asigMap.get(id);
     return {
       ...r,
       viaje: asig?.viaje ?? null,

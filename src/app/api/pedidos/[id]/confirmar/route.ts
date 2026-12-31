@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { confirmarPedido, tienePendientesRetiro } from "@/lib/pedidos";
+import { confirmarPedido } from "@/lib/pedidos";
 
 // POST /api/pedidos/[id]/confirmar
 // Confirma el pedido: estado -> confirmado, crea el viaje inicial automáticamente.
@@ -13,15 +13,6 @@ export async function POST(
   if (error) return error;
 
   const { id } = await params;
-
-  // Bloquear si hay productos pendientes de retiro
-  const exceso = await tienePendientesRetiro(id);
-  if (exceso > 0) {
-    return Response.json(
-      { error: `No se puede confirmar: hay ${exceso} producto(s) pendiente(s) de retiro` },
-      { status: 400 }
-    );
-  }
 
   const { pedido, viaje, error: err } = await confirmarPedido(id, user.id);
   if (err || !pedido) {

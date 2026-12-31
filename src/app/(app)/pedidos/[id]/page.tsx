@@ -3,10 +3,11 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, apiConfirmando } from "@/lib/api";
 import { Button, Input, Select, Badge, Modal, Spinner, ErrorBanner, Textarea } from "@/components/ui";
 import MiniFoto from "@/components/MiniFoto";
 import ProductoCombobox from "@/components/ProductoCombobox";
+import OrigenGamarra, { confirmarPedirAGamarra, type ModoGamarra } from "@/components/OrigenGamarra";
 import { textoDisp } from "@/lib/tallasUi";
 
 const ESTADO_BADGE: Record<string, string> = {
@@ -91,8 +92,14 @@ type Detalle = {
   foto_url?: string | null;
   producto_nombre: string;
   entalle: boolean;
+  genero?: string | null;
   es_extra_motorizado: boolean;
+  es_gamarra?: boolean;
+  gamarra_modo?: ModoGamarra | null;
 };
+
+type ProductoOpc = { id: string; imei: string; nombre: string; es_dropship?: boolean };
+type TallaOpc = { id: string; nombre: string; cantidad_ventas: number; stock_sede?: number };
 
 type Pago = {
   id: string;
@@ -131,6 +138,9 @@ type ViajeLinea = {
   vpu_count?: number;
   vpu_codigos?: string[];
   vpu_pendientes?: number;
+  es_gamarra?: boolean;
+  gamarra_modo?: "directo" | "alistar" | null;
+  gamarra_modo_efectivo?: "directo" | "alistar" | null;
 };
 type Viaje = {
   id: string;
@@ -139,6 +149,8 @@ type Viaje = {
   motivo_recojo: string | null;
   estado: string;
   retrasado?: boolean;
+  recibidas?: number;
+  sin_registrar?: number;
   fecha: string | null;
   fecha_devolucion: string | null;
   direccion: string | null;
@@ -158,6 +170,8 @@ export default function PedidoDetallePage() {
   const [pagos, setPagos] = useState<Pago[]>([]);
   const [viajes, setViajes] = useState<Viaje[]>([]);
   const [totalPagado, setTotalPagado] = useState(0);
+  const [deuda, setDeuda] = useState(0);
+  const [saldoAFavor, setSaldoAFavor] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rol, setRol] = useState<string | null>(null);
@@ -188,6 +202,7 @@ export default function PedidoDetallePage() {
       viajes: Viaje[];
       total_pagado: number;
       deuda: number;
+      saldo_a_favor: number;
     }>(`/api/pedidos/${id}`);
     if (error) setError(error);
     else {
@@ -196,6 +211,8 @@ export default function PedidoDetallePage() {
       setPagos(data?.pagos ?? []);
       setViajes(data?.viajes ?? []);
       setTotalPagado(data?.total_pagado ?? 0);
+      setDeuda(data?.deuda ?? 0);
+      setSaldoAFavor(data?.saldo_a_favor ?? 0);
 
       const viajeIds = (data?.viajes ?? []).map((v: any) => v.id);
       if (viajeIds.length > 0) {
@@ -228,7 +245,6 @@ export default function PedidoDetallePage() {
   if (loading) return <Spinner />;
   if (!pedido) return <ErrorBanner message={error ?? "Pedido no encontrado"} />;
 
-  const deuda = Number(pedido.monto_total) - totalPagado;
   // Monto visual de cada deuda: lo que falta pagar repartido entre los cobros
   // pendientes. Es derivado en memoria (se ajusta solo al crear/borrar/cobrar).
   const pendientes = pagos.filter((p) => p.estado === "pendiente");
@@ -254,19 +270,38 @@ export default function PedidoDetallePage() {
     { entrega: false, recojo: false }
   );
   const pedidoRetrasado = pedidoRetraso.entrega || pedidoRetraso.recojo;
-  const puedeConfirmar = ["borrador", "solicitado"].includes(pedido.estado) && !hayPendientesRetiro;
-  // Un pedido "devuelto" (la unidad ya regresó al stock) también se puede cancelar para cerrarlo,
-  // pero solo admin/controller (la API de cancelar es solo para ellos).
+  // Las reglas las decide el servidor (src/lib/cancelar.ts); aquí solo se esconden los botones
+  // que no aplican. Si ya salió de almacén, solo admin/controller puede cancelar.
+  const jefe = rol === "controller" || rol === "admin";
+  const yaSalio = viajes.some(
+    (v) => v.estado !== "cancelado" && (v.tipo === "recojo" || ["enviado", "terminado"].includes(v.estado))
+  );
+  // Con algo ya entregado (o en regreso) no se cancela el pedido entero: se devuelve.
+  const tieneEntregado = viajes.some((v) =>
+    v.tipo === "recojo" ? !["cancelado", "terminado"].includes(v.estado) : v.estado === "terminado"
+  );
+  const vende = rol != null && ["vendedora", "agendadora", "controller", "admin"].includes(rol);
   const puedeCancelar =
-    ["solicitado", "confirmado"].includes(pedido.estado) ||
-    (pedido.estado === "devuelto" && (rol === "controller" || rol === "admin"));
-  const puedeVolverSolicitado = pedido.estado === "confirmado" && !hayPendientesRetiro;
+    vende &&
+    !["cancelado", "cerrado"].includes(pedido.estado) &&
+    (pedido.estado === "devuelto" ? jefe : !tieneEntregado && (!yaSalio || jefe));
+  const porQueNoSeCancela =
+    puedeCancelar || ["entregado", "cerrado"].includes(pedido.estado) // entregado: ya lo explica cada viaje
+      ? null
+      : pedido.estado === "cancelado"
+        ? "Este pedido está cancelado, así que ya no se puede modificar. Si la clienta vuelve a querer los productos, registra un pedido nuevo."
+        : pedido.estado === "devuelto" || !tieneEntregado
+          ? "Este pedido ya salió de almacén, así que solo un admin o controller puede cancelarlo. Si la clienta ya no lo quiere, pídele a uno de ellos que lo cancele."
+          : 'Ya salieron productos de este pedido, así que no se puede cancelar completo. Si la clienta va a devolver alguno, crea un viaje de regreso. Si hay un viaje que todavía no sale de almacén, puedes cancelar solo ese viaje.';
+  const puedeVolverSolicitado = vende && ["confirmado", "alistado"].includes(pedido.estado) && !yaSalio;
   const tuvoViajes = viajes.length > 0;
   const todosViajesCancelados = tuvoViajes && viajes.every((v) => v.estado === "cancelado");
   const puedeEditar = (!tuvoViajes || todosViajesCancelados) && ["borrador", "solicitado", "confirmado", "alistado"].includes(pedido.estado);
   const puedeCrearViajes =
     rol != null && ["vendedora", "agendadora", "controller", "admin"].includes(rol);
   const gestionarViajes = !puedeEditar && tuvoViajes && !todosViajesCancelados && puedeCrearViajes;
+
+  const hayEntregaPendiente = viajes.some((v) => v.tipo === "entrega" && ["programado", "alistado"].includes(v.estado));
 
   // Viajes ordenados por creado_el descendente (más recientes primero)
   const viajesActivos = viajes
@@ -361,26 +396,25 @@ export default function PedidoDetallePage() {
     setConfirmando(false);
   }
 
-  async function cambiarEstado(nuevoEstado: string) {
-    const aviso =
-      nuevoEstado === "cancelado"
-        ? "¿Cancelar este pedido?"
-        : "¿Volver a Solicitar? (revertir de Confirmado a Solicitado)";
-    if (!window.confirm(aviso)) return;
-    setCambiandoEstado(true);
+  async function marcarEntregado(viaje: Viaje) {
+    if (!window.confirm(`¿Confirmas que la clienta ya recibió el viaje ${viaje.codigo}?`)) return;
     setError(null);
-    let url: string;
-    let body: any;
-    if (nuevoEstado === "cancelado") {
-      url = `/api/pedidos/${id}/cancelar`;
-      body = {};
-    } else {
-      url = `/api/pedidos/${id}/estado`;
-      body = JSON.stringify({ estado: nuevoEstado });
-    }
-    const { error } = await api(url, { method: "POST", body });
+    const { error } = await api(`/api/viajes/${viaje.id}`, { method: "PATCH", body: JSON.stringify({ estado: "terminado" }) });
     if (error) setError(error);
     else await cargar();
+  }
+
+  async function cambiarEstado(nuevoEstado: string) {
+    setCambiandoEstado(true);
+    setError(null);
+    const { error, desistio } = await apiConfirmando(`/api/pedidos/${id}/estado`, {
+      method: "POST",
+      body: { estado: nuevoEstado },
+      pregunta: nuevoEstado === "cancelado" ? "¿Cancelar este pedido?" : '¿Regresar este pedido a "Solicitado"?',
+      siempre: true,
+    });
+    if (error) setError(error);
+    else if (!desistio) await cargar();
     setCambiandoEstado(false);
   }
 
@@ -423,17 +457,17 @@ export default function PedidoDetallePage() {
             </a>
           </div>
         )}
-        {["borrador", "solicitado"].includes(pedido.estado) && (
+        {vende && ["borrador", "solicitado"].includes(pedido.estado) && (
           <div className="flex gap-2">
-            <Button onClick={confirmar} disabled={confirmando || hayPendientesRetiro}>
+            <Button onClick={confirmar} disabled={confirmando || detalles.length === 0}>
               {confirmando ? "CONFIRMANDO..." : "Confirmar pedido"}
             </Button>
           </div>
         )}
         {puedeCancelar && (
           <div className="flex gap-2">
-            {pedido.estado === "confirmado" && (
-              <Button variant="secondary" onClick={() => cambiarEstado("solicitado")} disabled={cambiandoEstado || hayPendientesRetiro}>
+            {puedeVolverSolicitado && (
+              <Button variant="secondary" onClick={() => cambiarEstado("solicitado")} disabled={cambiandoEstado}>
                 {cambiandoEstado ? "PROCESANDO..." : "Regresar a 'Solicitado'"}
               </Button>
             )}
@@ -444,6 +478,29 @@ export default function PedidoDetallePage() {
         )}
       </div>
       <ErrorBanner message={error} />
+
+      {vende && porQueNoSeCancela && (
+        <p className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-600">{porQueNoSeCancela}</p>
+      )}
+
+      {puedeEditar && detalles.length === 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <p>
+            <strong>Este pedido no tiene productos.</strong> Agrégale uno o cancélalo.
+            {totalPagado > 0 && ` La clienta ya pagó S/ ${totalPagado.toFixed(2)}: si lo cancelas, hay que devolvérselo o usarlo en otro pedido.`}
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setShowEditarProductos(true)}>
+              Agregar productos
+            </Button>
+            {puedeCancelar && (
+              <Button size="sm" variant="danger" onClick={() => cambiarEstado("cancelado")} disabled={cambiandoEstado}>
+                Cancelar pedido
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -493,9 +550,9 @@ export default function PedidoDetallePage() {
                             </td>
                             <td className="border-r border-slate-200 px-3 py-2 text-right">
                               <span className="text-slate-600">{d.cantidad}</span>
-                              <span className="ml-1 text-xs text-slate-400">x S/ {Number(d.precio_unitario).toFixed(2)}</span>
+                              <span className="ml-1 whitespace-nowrap text-xs text-slate-400">x S/ {Number(d.precio_unitario).toFixed(2)}</span>
                             </td>
-                            <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                            <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">
                               S/ {Number(d.subtotal).toFixed(2)}
                             </td>
                           </tr>
@@ -561,7 +618,7 @@ export default function PedidoDetallePage() {
                               </td>
                               <td className="border-r border-slate-200 px-3 py-2 text-right">
                                 <span className="text-slate-600">{l.cantidad}</span>
-                                <span className="ml-1 text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
+                                <span className="ml-1 whitespace-nowrap text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
                               </td>
                               <td className="border-r border-slate-200 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-500">
                                 {(l.vpu_codigos ?? []).join("; ") || "—"}
@@ -571,13 +628,18 @@ export default function PedidoDetallePage() {
                                   <Badge color="green">Entregado</Badge>
                                 ) : l.viaje_estado === "enviado" ? (
                                   <Badge color="amber">Enviado</Badge>
+                                ) : l.es_gamarra && l.gamarra_modo_efectivo === "directo" ? (
+                                  // Gamarra que sale directo: no hay nada que alistar.
+                                  <Badge color="cyan">Directo Gamarra</Badge>
                                 ) : l.viaje_estado === "alistado" ? (
                                   <Badge color="blue">Alistado</Badge>
+                                ) : l.es_gamarra && l.gamarra_modo_efectivo == null ? (
+                                  <Badge color="amber">Falta elegir: Gamarra o almacén</Badge>
                                 ) : (
                                   <Badge color="slate">Por alistar</Badge>
                                 )}
                               </td>
-                              <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">
                                 S/ {Number(l.subtotal).toFixed(2)}
                               </td>
                             </tr>
@@ -589,7 +651,7 @@ export default function PedidoDetallePage() {
                           <td colSpan={6} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-slate-500">
                             Subtotal del pedido
                           </td>
-                          <td className="px-3 py-2 text-right font-bold text-slate-800">
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-bold text-slate-800">
                             S/ {subtotalPedido.toFixed(2)}
                           </td>
                         </tr>
@@ -636,7 +698,7 @@ export default function PedidoDetallePage() {
                               </td>
                               <td className="border-r border-amber-200 px-3 py-2 text-right">
                                 <span className="text-slate-600">{l.cantidad}</span>
-                                <span className="ml-1 text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
+                                <span className="ml-1 whitespace-nowrap text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
                               </td>
                               <td className="border-r border-amber-200 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-500">
                                 {(l.vpu_codigos ?? []).join("; ") || "—"}
@@ -644,7 +706,7 @@ export default function PedidoDetallePage() {
                               <td className="border-r border-amber-200 px-3 py-2 text-xs text-slate-500">
                                 {l.viaje_codigo} · {l.viaje_tipo}
                               </td>
-                              <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">
                                 S/ {Number(l.subtotal).toFixed(2)}
                               </td>
                             </tr>
@@ -655,7 +717,7 @@ export default function PedidoDetallePage() {
                             <td colSpan={6} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-amber-600">
                               Subtotal a regresar al stock
                             </td>
-                            <td className="px-3 py-2 text-right font-bold text-slate-800">
+                            <td className="whitespace-nowrap px-3 py-2 text-right font-bold text-slate-800">
                               S/ {subtotalCorregir.toFixed(2)}
                             </td>
                           </tr>
@@ -702,7 +764,7 @@ export default function PedidoDetallePage() {
                               </td>
                               <td className="border-r border-red-200 px-3 py-2 text-right">
                                 <span className="text-slate-600">{l.cantidad}</span>
-                                <span className="ml-1 text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
+                                <span className="ml-1 whitespace-nowrap text-xs text-slate-400">x S/ {Number(l.precio_unitario).toFixed(2)}</span>
                               </td>
                               <td className="border-r border-red-200 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-500">
                                 {(l.vpu_codigos ?? []).join("; ") || "—"}
@@ -710,7 +772,7 @@ export default function PedidoDetallePage() {
                               <td className="border-r border-red-200 px-3 py-2 text-xs text-slate-500">
                                 {l.viaje_codigo} · {l.viaje_tipo}
                               </td>
-                              <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">
                                 S/ {Number(l.subtotal).toFixed(2)}
                               </td>
                             </tr>
@@ -721,7 +783,7 @@ export default function PedidoDetallePage() {
                             <td colSpan={6} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-red-600">
                               Subtotal por devolver
                             </td>
-                            <td className="px-3 py-2 text-right font-bold text-slate-800">
+                            <td className="whitespace-nowrap px-3 py-2 text-right font-bold text-slate-800">
                               S/ {subtotalDevolver.toFixed(2)}
                             </td>
                           </tr>
@@ -829,10 +891,19 @@ export default function PedidoDetallePage() {
                   <span className="text-slate-600">Deuda pendiente</span>
                   {deuda > 0 ? (
                     <span className="font-bold text-red-600">S/ {deuda.toFixed(2)}</span>
+                  ) : saldoAFavor > 0 || pedido.estado === "cancelado" ? (
+                    <span className="font-bold text-slate-500">S/ 0.00</span>
                   ) : (
                     <span className="font-bold text-emerald-600">Pagado</span>
                   )}
                 </div>
+                {saldoAFavor > 0 && (
+                  <div className="mt-2 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    <span>Saldo a favor de la clienta (por devolver)</span>
+                    <span className="whitespace-nowrap font-bold">S/ {saldoAFavor.toFixed(2)}</span>
+                  </div>
+                )}
+                {deuda > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button className="flex-1" size="sm" onClick={() => setShowPago(true)}>
                     + Registrar pago
@@ -841,6 +912,7 @@ export default function PedidoDetallePage() {
                     + Agregar deuda
                   </Button>
                 </div>
+                )}
               </div>
           </section>
 
@@ -854,12 +926,20 @@ export default function PedidoDetallePage() {
               <h2 className="flex-1 text-sm font-semibold text-slate-800">Viajes</h2>
               {gestionarViajes && (
                 <>
-                  <Button size="sm" variant="secondary" onClick={() => setShowNuevoViajeEntrega(true)}>
-                    + Nuevo viaje de entrega
-                  </Button>
-                  <Button size="sm" onClick={() => setShowViajeRegreso(true)}>
-                    + Viaje de regreso
-                  </Button>
+                  {pedido.estado === "devuelto" ? null : hayEntregaPendiente ? (
+                    <span className="text-xs text-slate-500">
+                      Para agregar productos, edita el viaje de entrega pendiente
+                    </span>
+                  ) : (
+                    <Button size="sm" variant="secondary" onClick={() => setShowNuevoViajeEntrega(true)}>
+                      + Nuevo viaje de entrega
+                    </Button>
+                  )}
+                  {detallesEnviados.length > 0 && (
+                    <Button size="sm" onClick={() => setShowViajeRegreso(true)}>
+                      + Viaje de regreso
+                    </Button>
+                  )}
                 </>
               )}
             </div>
@@ -877,6 +957,9 @@ export default function PedidoDetallePage() {
                       inconsistencias={inconsistencias.filter((i) => i.entidad_id === v.id)}
                       onEdit={(vj) => setEditarViaje(vj)}
                       onCancel={(vj) => setCancelarViajeId(vj.id)}
+                      // Con prendas ya regresadas a almacén no se marca entregado: se registra el regreso.
+                      onEntregado={pedido.estado === "devuelto" ? undefined : marcarEntregado}
+                      hayPendiente={hayEntregaPendiente}
                     />
                   ))}
                   {viajesCancelados.length > 0 && (
@@ -904,14 +987,14 @@ export default function PedidoDetallePage() {
                     </div>
                   )}
                   <div className="flex flex-wrap justify-end gap-4 rounded-lg bg-slate-50 px-4 py-3 text-sm">
+                    {viajesDevoluciones(viajes) > 0 && (
+                      <span className="text-slate-500">
+                        Devoluciones (ya descontadas):{" "}
+                        <span className="whitespace-nowrap font-semibold text-red-600">S/ {viajesDevoluciones(viajes).toFixed(2)}</span>
+                      </span>
+                    )}
                     <span className="text-slate-500">
-                      Total entregas <span className="font-semibold text-emerald-700">S/ {viajesTotal(viajes).toFixed(2)}</span>
-                    </span>
-                    <span className="text-slate-500">
-                      Devoluciones <span className="font-semibold text-red-600">− S/ {viajesDevoluciones(viajes).toFixed(2)}</span>
-                    </span>
-                    <span className="text-slate-500">
-                      Total pedido <span className="font-bold text-slate-800">S/ {Number(pedido.monto_total).toFixed(2)}</span>
+                      Total del pedido: <span className="whitespace-nowrap font-bold text-slate-800">S/ {Number(pedido.monto_total).toFixed(2)}</span>
                     </span>
                   </div>
                 </div>
@@ -1064,9 +1147,7 @@ export default function PedidoDetallePage() {
       {editarViaje && (
         <EditarViajeModal
           viaje={editarViaje}
-          pedidoId={id}
           viajes={viajes}
-          detallesEnviados={detallesEnviados}
           onClose={() => setEditarViaje(null)}
           onDone={() => {
             setEditarViaje(null);
@@ -1077,7 +1158,6 @@ export default function PedidoDetallePage() {
       {cancelarViajeId && (
         <CancelarViajeModal
           viajeId={cancelarViajeId}
-          esUnicoViaje={viajesActivos.length === 1}
           onClose={() => setCancelarViajeId(null)}
           onDone={() => {
             setCancelarViajeId(null);
@@ -1089,25 +1169,44 @@ export default function PedidoDetallePage() {
   );
 }
 
+// Al abrir pregunta al servidor qué va a pasar (sin cambiar nada) y lo muestra antes de confirmar.
 function CancelarViajeModal({
   viajeId,
-  esUnicoViaje,
   onClose,
   onDone,
 }: {
   viajeId: string;
-  esUnicoViaje?: boolean;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [avisos, setAvisos] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let activo = true;
+    fetch(`/api/viajes/${viajeId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estado: "cancelado", simular: true }),
+    })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!activo) return;
+        if (j.requiere_confirmacion) setAvisos(j.avisos ?? []);
+        else setError(j.error ?? "No se pudo consultar el viaje");
+      })
+      .catch(() => activo && setError("Error de conexión"));
+    return () => {
+      activo = false;
+    };
+  }, [viajeId]);
 
   async function cancelar() {
     setLoading(true);
     const { error: e } = await api(`/api/viajes/${viajeId}`, {
       method: "PATCH",
-      body: JSON.stringify({ estado: "cancelado" }),
+      body: JSON.stringify({ estado: "cancelado", confirmado: true }),
     });
     setLoading(false);
     if (e) setError(e);
@@ -1122,21 +1221,25 @@ function CancelarViajeModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Volver</Button>
-          <Button variant="danger" onClick={cancelar} disabled={loading}>
-            {loading ? "Cancelando..." : esUnicoViaje ? "Sí, cancelar viaje y pedido" : "Sí, cancelar viaje"}
+          <Button variant="danger" onClick={cancelar} disabled={loading || !avisos}>
+            {loading ? "Cancelando..." : "Sí, cancelar"}
           </Button>
         </>
       }
     >
-      {esUnicoViaje ? (
-        <p className="text-sm text-slate-600">
-          <strong className="text-red-600">Este es el único viaje del pedido.</strong> Al cancelarlo se cancelará el pedido también. Los productos con unidades alistadas quedarán pendientes de retiro del almacén.
-        </p>
-      ) : (
-        <p className="text-sm text-slate-600">
-          Se cancelará el viaje. Los productos con unidades alistadas quedarán pendientes de retiro del almacén.
-        </p>
-      )}
+      {avisos ? (
+        <div className="space-y-2 text-sm text-slate-600">
+          <p className="font-medium text-slate-800">Si cancelas este viaje:</p>
+          <ul className="list-disc space-y-1 pl-5">
+            {avisos.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ul>
+          <p className="pt-1 font-medium text-slate-800">¿Estás seguro?</p>
+        </div>
+      ) : !error ? (
+        <p className="text-sm text-slate-400">Revisando...</p>
+      ) : null}
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
     </Modal>
   );
@@ -1144,16 +1247,12 @@ function CancelarViajeModal({
 
 function EditarViajeModal({
   viaje,
-  pedidoId,
   viajes,
-  detallesEnviados,
   onClose,
   onDone,
 }: {
   viaje: Viaje;
-  pedidoId: string;
   viajes: Viaje[];
-  detallesEnviados: Detalle[];
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -1163,12 +1262,10 @@ function EditarViajeModal({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const esProgramado = viaje.estado === "programado";
   const esRecojo = viaje.tipo === "recojo";
-  const puedeEditarProductos = esRecojo || viaje.tipo === "entrega";
-  const [productos, setProductos] = useState<{ id: string; imei: string; nombre: string }[]>([]);
+  const [productos, setProductos] = useState<ProductoOpc[]>([]);
   const [tallasPorProducto, setTallasPorProducto] = useState<
-    Record<string, { id: string; nombre: string; cantidad_ventas: number }[]>
+    Record<string, TallaOpc[]>
   >({});
   const [productoId, setProductoId] = useState("");
   const [tallaStock, setTallaStock] = useState("");
@@ -1177,14 +1274,21 @@ function EditarViajeModal({
   const [cantidad, setCantidad] = useState("1");
   const [precio, setPrecio] = useState("");
   const [genero, setGenero] = useState("dama");
+  const [modo, setModo] = useState<ModoGamarra>("directo");
   const [lineas, setLineas] = useState<LineaViajeNueva[]>([]);
   const [nuevoN, setNuevoN] = useState(0);
   const [vpuPorDetalle, setVpuPorDetalle] = useState<Record<string, number>>({});
   const cantInicialRef = useRef<Record<string, number>>({});
+  // Las líneas en espera de retiro (pendiente_retorno) u ocultas ya no son del viaje: no se editan.
+  const lineasEntrega = useMemo(
+    () => viaje.lineas.filter((l) => l.estado !== "oculto" && !l.pendiente_retorno),
+    [viaje.lineas]
+  );
+  const reservaInicial = useMemo(() => reservadoEnSede(lineasEntrega), [lineasEntrega]);
 
   useEffect(() => {
     if (viaje.tipo === "entrega") {
-      api<{ productos: { id: string; imei: string; nombre: string }[] }>("/api/productos").then(
+      api<{ productos: ProductoOpc[] }>("/api/productos").then(
         ({ data }) => setProductos(data?.productos ?? [])
       );
       // Fetch VPU counts per detail for this viaje
@@ -1198,12 +1302,12 @@ function EditarViajeModal({
         }
       );
       // Cargar tallas de los productos que ya están en el viaje (para stock buttons)
-      const pidsUnicos = [...new Set(viaje.lineas.map((l) => l.producto_id))];
+      const pidsUnicos = [...new Set(lineasEntrega.map((l) => l.producto_id))];
       for (const pid of pidsUnicos) {
         cargarTallas(pid);
       }
       setLineas(
-        viaje.lineas.map((l, i) => ({
+        lineasEntrega.map((l, i) => ({
           key: `existente-${i}`,
           imei: l.imei,
           nombre: l.producto_nombre,
@@ -1221,12 +1325,14 @@ function EditarViajeModal({
           pendiente_retorno: l.pendiente_retorno ?? false,
           vpu_a_restar: 0,
           detalle_id: l.id,
+          es_gamarra: l.es_gamarra ?? false,
+          gamarra_modo: l.gamarra_modo ?? (l.gamarra_modo_efectivo === "alistar" ? "alistar" : null),
         }))
       );
       // Guardar cantidades iniciales para calcular stock máximo
       const initMap: Record<string, number> = {};
-      for (const l of viaje.lineas) {
-        initMap[`existente-${viaje.lineas.indexOf(l)}`] = Number(l.cantidad);
+      for (const l of lineasEntrega) {
+        initMap[`existente-${lineasEntrega.indexOf(l)}`] = Number(l.cantidad);
       }
       cantInicialRef.current = initMap;
     } else if (viaje.tipo === "recojo") {
@@ -1251,10 +1357,10 @@ function EditarViajeModal({
         }))
       );
     }
-  }, [viaje.tipo, viaje.lineas, viaje.id]);
+  }, [viaje.tipo, viaje.lineas, viaje.id, lineasEntrega]);
 
   function cargarTallas(pid: string) {
-    api<{ tallas: { id: string; nombre: string; cantidad_ventas: number }[] }>(
+    api<{ tallas: TallaOpc[] }>(
       "/api/tallas?producto_id=" + pid
     ).then(({ data }) => {
       const ts = data?.tallas ?? [];
@@ -1267,6 +1373,7 @@ function EditarViajeModal({
       setTallaStock("");
       setEntalle(false);
       setTallaVendida("");
+      setModo("directo");
       cargarTallas(productoId);
     }
   }, [productoId]);
@@ -1286,6 +1393,9 @@ function EditarViajeModal({
     return Math.max(0, maxTotal - currentTotal);
   };
 
+  const esGamarraSel = productos.find((p) => p.id === productoId)?.es_dropship === true;
+  const sedeSel = sedeLibre(tallasPorProducto, lineas, reservaInicial, productoId, tallaStock || null);
+
   function agregar() {
     setError(null);
     if (!productoId) return;
@@ -1295,7 +1405,16 @@ function EditarViajeModal({
       setError("Indica una cantidad válida");
       return;
     }
+    if (!tallaStock && tallasPorProducto[productoId]?.length) {
+      setError("Elige la talla");
+      return;
+    }
     const stockId = tallaStock || null;
+    const modoGamarra: ModoGamarra | null = p.es_dropship ? modo : null;
+    if (modoGamarra === "alistar" && cant > sedeSel) {
+      setError(`En la sede solo hay ${sedeSel} libre(s) de esa talla`);
+      return;
+    }
     const vendidaId = entalle ? tallaVendida || tallaStock : tallaStock;
 
     if (stockId && dispLocal(productoId, stockId) < cant) {
@@ -1306,10 +1425,14 @@ function EditarViajeModal({
     const stockSel = tallas.find((t) => t.id === stockId);
     const vendidaSel = tallas.find((t) => t.id === vendidaId);
 
-    const claveMerge = `${productoId}|${stockId}|${(vendidaId || stockId)}`;
+    const claveMerge = `${productoId}|${stockId}|${(vendidaId || stockId)}|${modoGamarra ?? ""}|${Number(precio || 0)}`;
     const idxExistente = lineas.findIndex(
-      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}` === claveMerge
+      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}|${l.gamarra_modo ?? ""}|${Number(l.precio)}` === claveMerge
     );
+    if (
+      modoGamarra === "directo" &&
+      !confirmarPedirAGamarra(p.nombre, tallas.find((t) => t.id === stockId)?.nombre ?? null, sedeSel)
+    ) return;
     if (idxExistente >= 0) {
       setLineas((prev) =>
         prev.map((l, i) =>
@@ -1334,6 +1457,8 @@ function EditarViajeModal({
           cantidad: cant,
           precio: Number(precio || 0),
           entalle: Boolean(stockId && vendidaId && stockId !== vendidaId),
+          es_gamarra: p.es_dropship === true,
+          gamarra_modo: modoGamarra,
           genero,
           es_extra_motorizado: false,
           vpu_count: 0,
@@ -1392,7 +1517,7 @@ function EditarViajeModal({
           .filter((x) => x.key !== key && x.producto_id === l.producto_id && (x.talla_stock ?? x.talla_vendida) === tid)
           .reduce((a, x) => a + x.cantidad, 0);
         const maxPermitido = maxTotal - otherCurrent;
-        const minPermitido = esProgramado ? 1 : 0;
+        const minPermitido = vpuCount > 0 ? 0 : 1;
         const cant = Math.max(minPermitido, Math.min(nuevaCant, maxPermitido));
         return { ...l, cantidad: cant, vpu_a_restar: vpuCount > 0 ? Math.max(0, vpuCount - cant) : 0 };
       })
@@ -1434,20 +1559,36 @@ function EditarViajeModal({
         precio_unitario: l.precio,
         genero: l.genero,
         es_extra_motorizado: l.es_extra_motorizado,
+        gamarra_modo: l.gamarra_modo ?? null,
       }));
     }
 
-    const { error: e } = await api(`/api/viajes/${viaje.id}`, {
+    const { error: e, desistio } = await apiConfirmando(`/api/viajes/${viaje.id}`, {
       method: "PATCH",
-      body: JSON.stringify(body),
+      body,
+      pregunta: "Al guardar estos cambios:",
     });
     setLoading(false);
+    if (desistio) return;
     if (e) setError(e);
     else onDone();
   }
 
   const tallas = tallasPorProducto[productoId] ?? [];
   const [showCancelarDialog, setShowCancelarDialog] = useState(false);
+
+  // Cuántas de esa línea puede llevar este recojo: las que la clienta tiene + las que este mismo
+  // recojo ya había descontado.
+  const maxRecojo = useCallback(
+    (d: ViajeLinea) =>
+      (d.estado === "activo" ? d.cantidad : 0) +
+      viaje.lineas.filter((l) => l.devolucion_de === d.id).reduce((a, l) => a + l.cantidad, 0),
+    [viaje.lineas]
+  );
+  const maxLineaRecojo = (key: string) => {
+    const orig = viajes.flatMap((v) => v.lineas).find((d) => `recojo-${d.id}` === key);
+    return orig ? maxRecojo(orig) : 1;
+  };
 
   const detallesDisponiblesRecojo = useMemo(() => {
     if (!esRecojo) return [];
@@ -1461,8 +1602,8 @@ function EditarViajeModal({
     const origIdsSeleccionados = new Set(
       lineas.filter((l) => l.key.startsWith("recojo-")).map((l) => l.key.replace("recojo-", ""))
     );
-    return pool.filter((d) => !origIdsSeleccionados.has(d.id));
-  }, [esRecojo, lineas, viajes]);
+    return pool.filter((d) => !origIdsSeleccionados.has(d.id) && maxRecojo(d) > 0);
+  }, [esRecojo, lineas, viajes, maxRecojo]);
 
   function toggleRecojo(det: ViajeLinea) {
     const key = `recojo-${det.id}`;
@@ -1480,7 +1621,7 @@ function EditarViajeModal({
           talla_vendida: det.talla_vendida,
           talla_vendida_nombre: det.talla_vendida_nombre,
           producto_id: det.producto_id,
-          cantidad: det.cantidad,
+          cantidad: maxRecojo(det),
           precio: Number(det.precio_unitario ?? 0),
           entalle: det.entalle,
           genero: det.genero ?? "dama",
@@ -1497,7 +1638,7 @@ function EditarViajeModal({
     setLoading(true);
     const { error: e } = await api(`/api/viajes/${viaje.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ estado: "cancelado" }),
+      body: JSON.stringify({ estado: "cancelado", confirmado: true }),
     });
     setLoading(false);
     if (e) setError(e);
@@ -1579,6 +1720,9 @@ function EditarViajeModal({
                   <Button size="sm" onClick={agregar} className="w-full">+</Button>
                 </div>
               </div>
+            {esGamarraSel && tallaStock && (
+              <OrigenGamarra modo={modo} enSede={sedeSel} onChange={setModo} className="mt-3" />
+            )}
             </div>
 
             {(() => {
@@ -1591,7 +1735,7 @@ function EditarViajeModal({
                   {lineas.length > 0 && (
                     <div className="space-y-1">
                       <p className="text-xs text-slate-400">
-                        {esProgramado ? "Productos del viaje:" : viaje.lineas.some((l) => ((l.vpu_count ?? 0) > 0) && (l.vpu_count ?? 0) > l.cantidad) ? "Productos del viaje (con exceso — editar para normalizar):" : "Productos actuales del viaje (solo lectura):"}
+                        Productos del viaje:
                       </p>
                       {lineas.map((l) => {
                         const vpuCount = (l.vpu_count || vpuPorDetalle[l.detalle_id ?? ""]) ?? 0;
@@ -1622,7 +1766,7 @@ function EditarViajeModal({
                                     .filter((x) => x.key !== l.key && x.producto_id === l.producto_id && (x.talla_stock ?? x.talla_vendida) === tid)
                                     .reduce((a, x) => a + x.cantidad, 0);
                                   const maxPermitido = maxTotal - otherCurrent;
-                                  const minCant = esProgramado ? 1 : 0;
+                                  const minCant = vpuCount > 0 ? 0 : 1;
                                   const puedeBajar = l.cantidad > minCant;
                                   const puedeSubir = l.cantidad < maxPermitido;
                                   return (
@@ -1653,6 +1797,24 @@ function EditarViajeModal({
                                 <span className="ml-1 inline-block rounded bg-red-200 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
                                   exceso: {exceso}
                                 </span>
+                              )}
+                              {l.es_gamarra && l.cantidad > 0 && (
+                                <OrigenGamarra
+                                  className="ml-2"
+                                  modo={l.gamarra_modo ?? null}
+                                  enSede={sedeLibre(
+                                    tallasPorProducto,
+                                    lineas.filter((x) => x.key !== l.key),
+                                    reservaInicial,
+                                    l.producto_id,
+                                    l.talla_stock
+                                  )}
+                                  onChange={(m) => {
+                                    const libres = sedeLibre(tallasPorProducto, lineas, reservaInicial, l.producto_id, l.talla_stock);
+                                    if (m === "directo" && l.gamarra_modo !== "directo" && !confirmarPedirAGamarra(l.nombre, l.talla_stock_nombre, libres + (l.gamarra_modo === "alistar" ? l.cantidad : 0))) return;
+                                    setLineas((prev) => prev.map((x) => (x.key === l.key ? { ...x, gamarra_modo: m } : x)));
+                                  }}
+                                />
                               )}
                             </div>
                             <div className="flex items-center gap-2">
@@ -1722,10 +1884,28 @@ function EditarViajeModal({
                       <span className="font-medium">{l.nombre}</span>
                       <span className="ml-1 text-xs text-slate-400">({l.imei})</span>
                       <span className="ml-2 text-xs text-slate-500">
-                        {l.talla_stock_nombre ?? "Sin talla"} · x{l.cantidad}
+                        {l.talla_stock_nombre ?? "Sin talla"}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
+                      {([-1, 1] as const).map((paso) => {
+                        const puede = paso < 0 ? l.cantidad > 1 : l.cantidad < maxLineaRecojo(l.key);
+                        return (
+                          <span key={paso} className="contents">
+                            {paso > 0 && <span className="w-6 text-center text-xs font-semibold">{l.cantidad}</span>}
+                            <button
+                              type="button"
+                              disabled={!puede}
+                              onClick={() =>
+                                setLineas((prev) => prev.map((x) => (x.key === l.key ? { ...x, cantidad: x.cantidad + paso } : x)))
+                              }
+                              className="h-6 w-6 rounded border border-slate-300 bg-white text-xs font-bold text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300"
+                            >
+                              {paso < 0 ? "−" : "+"}
+                            </button>
+                          </span>
+                        );
+                      })}
                       <span className="text-sm font-semibold">S/ {(l.cantidad * l.precio).toFixed(2)}</span>
                       <button
                         onClick={() => quitar(l.key)}
@@ -1753,11 +1933,11 @@ function EditarViajeModal({
                       <span className="font-medium">{d.producto_nombre}</span>
                       <span className="ml-1 text-xs text-slate-400">({d.imei})</span>
                       <span className="ml-2 text-xs text-slate-500">
-                        {d.talla_stock_nombre ?? "Sin talla"} · x{d.cantidad}
+                        {d.talla_stock_nombre ?? "Sin talla"} · x{maxRecojo(d)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold">S/ {(d.cantidad * d.precio_unitario).toFixed(2)}</span>
+                      <span className="text-sm font-semibold">S/ {(maxRecojo(d) * d.precio_unitario).toFixed(2)}</span>
                       <span className="text-sm font-medium text-blue-400 transition-colors group-hover:text-blue-600">+ Agregar</span>
                     </div>
                   </button>
@@ -1779,7 +1959,8 @@ function EditarViajeModal({
       <Modal open onClose={() => setShowCancelarDialog(false)} title="Cancelar viaje">
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            Quitaste todos los productos del viaje. ¿Deseas cancelar el viaje de recojo?
+            Quitaste todos los productos del viaje. ¿Deseas cancelar el viaje de recojo? Las prendas
+            volverán a contar como entregadas y el total del pedido subirá otra vez.
           </p>
           <div className="flex justify-end gap-3">
             <Button variant="secondary" onClick={() => setShowCancelarDialog(false)}>
@@ -2075,12 +2256,29 @@ function EditarCobroModal({
   );
 }
 
-function viajesTotal(viajes: Viaje[]): number {
-  return viajes.filter((v) => v.tipo === "entrega" && v.estado !== "cancelado").reduce((a, v) => a + Number(v.total ?? 0), 0);
-}
-
 function viajesDevoluciones(viajes: Viaje[]): number {
   return viajes.filter((v) => v.tipo === "recojo" && v.estado !== "cancelado").reduce((a, v) => a + Number(v.total ?? 0), 0);
+}
+
+// Por qué este viaje no se puede cambiar y qué hacer en su lugar (null = sí se puede).
+function porQueNoSeEdita(v: Viaje, hayPendiente = false, sePuedeEntregar = true): string | null {
+  const otro = hayPendiente
+    ? "Si la clienta quiere otro producto, agrégalo en el viaje de entrega que todavía no sale."
+    : "Si la clienta quiere otro producto, crea un nuevo viaje de entrega.";
+  if (v.estado === "cancelado") return null;
+  if (v.tipo === "recojo") {
+    if (v.estado === "terminado") return null;
+    return (v.recibidas ?? 0) > 0
+      ? `Almacén ya recibió ${v.recibidas} de las prendas que devuelve la clienta, así que este viaje de regreso ya no se puede editar ni cancelar. Quedará como terminado cuando almacén reciba las que faltan. Si la clienta quiere devolver otra prenda, crea un nuevo viaje de regreso.`
+      : null;
+  }
+  if (v.estado === "enviado") {
+    return `Este viaje ya salió de almacén, así que sus productos ya no se pueden cambiar. ${otro}${sePuedeEntregar ? " Cuando la clienta reciba este viaje, márcalo como entregado." : ""}`;
+  }
+  if (v.estado === "terminado") {
+    return `La clienta ya recibió este viaje, así que sus productos ya no se pueden cambiar. ${otro} Si quiere devolver o cambiar una prenda, crea un viaje de regreso.`;
+  }
+  return null;
 }
 
 function ViajeCard({
@@ -2088,15 +2286,21 @@ function ViajeCard({
   inconsistencias,
   onEdit,
   onCancel,
+  onEntregado,
+  hayPendiente,
 }: {
   viaje: Viaje;
+  hayPendiente?: boolean;
   inconsistencias?: any[];
   onEdit?: (viaje: Viaje) => void;
   onCancel?: (viaje: Viaje) => void;
+  onEntregado?: (viaje: Viaje) => void;
 }) {
   const esRegreso = viaje.tipo === "recojo";
   const tieneInconsistencia = (inconsistencias ?? []).length > 0;
-  const esActivo = viaje.estado === "programado" || viaje.estado === "alistado";
+  const recibidas = esRegreso ? viaje.recibidas ?? 0 : 0;
+  // Un regreso con prendas ya recibidas no se edita ni se cancela: solo falta que llegue el resto.
+  const esActivo = (viaje.estado === "programado" || viaje.estado === "alistado") && recibidas === 0;
   const esTerminado = viaje.estado === "enviado" || viaje.estado === "terminado";
 
   const borderClass = esRegreso
@@ -2110,7 +2314,7 @@ function ViajeCard({
     : esTerminado ? "border-emerald-100" : "border-emerald-200";
 
   return (
-    <div className={`overflow-hidden rounded-xl border ${tieneInconsistencia ? "border-red-400 ring-2 ring-red-200" : borderClass} ${esTerminado ? "opacity-75" : ""}`}>
+    <div className={`overflow-hidden rounded-xl border ${tieneInconsistencia ? "border-red-400 ring-2 ring-red-200" : borderClass} ${viaje.estado === "terminado" ? "opacity-75" : ""}`}>
       <div className={`flex flex-wrap items-center gap-2 border-b ${headerBorder} ${headerBg} px-4 py-3`}>
         <Link href={`/almacen/${viaje.id}`} className="text-sm font-semibold text-blue-600 hover:underline">
           {viaje.codigo}
@@ -2127,6 +2331,11 @@ function ViajeCard({
         <span className="ml-auto text-xs text-slate-400">
           {viaje.fecha ? new Date(viaje.fecha + "T00:00:00").toLocaleDateString("es-PE") : "Sin fecha"}
         </span>
+        {!esRegreso && viaje.estado === "enviado" && onEntregado && (
+          <Button size="sm" variant="success" onClick={() => onEntregado(viaje)}>
+            Marcar entregado
+          </Button>
+        )}
         {esActivo && onEdit && (
           <Button size="sm" variant="secondary" onClick={() => onEdit(viaje)}>
             Editar
@@ -2146,6 +2355,20 @@ function ViajeCard({
               <p key={inc.id}>{inc.descripcion}</p>
             ))}
           </div>
+        )}
+        {(viaje.sin_registrar ?? 0) > 0 && (
+          <div className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+            <p className="font-semibold">
+              Falta registrar la devolución de {viaje.sin_registrar === 1 ? "1 prenda" : `${viaje.sin_registrar} prendas`}
+            </p>
+            <p className="mt-0.5">
+              Pregunta a almacén si ya llegó y falta registrarla. Si la clienta todavía no la devuelve, coordina con ella
+              la nueva fecha.
+            </p>
+          </div>
+        )}
+        {onEdit && porQueNoSeEdita(viaje, hayPendiente, Boolean(onEntregado)) && (
+          <p className="mb-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">{porQueNoSeEdita(viaje, hayPendiente, Boolean(onEntregado))}</p>
         )}
         {viaje.direccion && <p className="mb-2 text-xs text-slate-500">Dirección: {viaje.direccion}</p>}
         {viaje.observaciones && (
@@ -2203,7 +2426,9 @@ function ViajeCard({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {l.estado === "oculto" || l.estado === "devuelto" ? (
+                    {viaje.estado === "cancelado" ? (
+                      <Badge color="slate">Cancelado</Badge>
+                    ) : l.estado === "oculto" || l.estado === "devuelto" || (l.devolucion && viaje.estado === "terminado") ? (
                       <Badge color="green">Devuelto</Badge>
                     ) : l.devolucion ? (
                       <Badge color="red">Pendiente de devolución</Badge>
@@ -2262,13 +2487,13 @@ function ViajeCard({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-sm">
           <span className="text-xs text-slate-400">
             {esRegreso
-              ? "Costo a devolver"
+              ? "Valor de lo devuelto"
               : viaje.costo_envio > 0
                 ? "Total (incluye envío)"
                 : "Total"}
           </span>
           <span className="font-bold text-slate-800">
-            {esRegreso ? "− " : ""}S/ {Number(viaje.total).toFixed(2)}
+            S/ {Number(viaje.total).toFixed(2)}
           </span>
         </div>
       </div>
@@ -2294,7 +2519,38 @@ type LineaViajeNueva = {
   pendiente_retorno: boolean;
   vpu_a_restar: number;
   detalle_id?: string;
+  es_gamarra?: boolean;
+  gamarra_modo?: ModoGamarra | null;
 };
+
+// Unidades libres en la sede de un producto Gamarra y talla, descontando lo que ya toman otras
+// líneas del formulario y sumando lo que estas ya tenían reservado al abrirlo.
+function sedeLibre(
+  tallasPorProducto: Record<string, TallaOpc[]>,
+  lineas: { producto_id: string; talla_stock: string | null; cantidad: number; gamarra_modo?: ModoGamarra | null }[],
+  reservado: Record<string, number>,
+  productoId: string,
+  tallaId: string | null
+): number {
+  const enSede = (tallasPorProducto[productoId] ?? []).find((t) => t.id === tallaId)?.stock_sede ?? 0;
+  const usadas = lineas
+    .filter((l) => l.producto_id === productoId && l.talla_stock === tallaId && l.gamarra_modo === "alistar")
+    .reduce((a, l) => a + l.cantidad, 0);
+  return Math.max(0, enSede + (reservado[`${productoId}|${tallaId}`] ?? 0) - usadas);
+}
+
+// Lo que las líneas ya tomaban de la sede al abrir el formulario (sin contar lo ya alistado).
+function reservadoEnSede(
+  lineas: { producto_id: string; talla_stock: string | null; cantidad: number; gamarra_modo?: ModoGamarra | null; vpu_count?: number }[]
+): Record<string, number> {
+  const r: Record<string, number> = {};
+  for (const l of lineas) {
+    if (l.gamarra_modo !== "alistar") continue;
+    const k = `${l.producto_id}|${l.talla_stock}`;
+    r[k] = (r[k] ?? 0) + l.cantidad;
+  }
+  return r;
+}
 
 // Nuevo viaje de ENTREGA: agrega productos a un pedido ya entregado, con su
 // propia fecha, dirección y costo de envío.
@@ -2315,9 +2571,9 @@ function NuevoViajeEntregaModal({
   const [direccion, setDireccion] = useState(pedido.direccion_entrega ?? "");
   const [observaciones, setObservaciones] = useState(pedido.observaciones ?? "");
   const [costoEnvio, setCostoEnvio] = useState("");
-  const [productos, setProductos] = useState<{ id: string; imei: string; nombre: string }[]>([]);
+  const [productos, setProductos] = useState<ProductoOpc[]>([]);
   const [tallasPorProducto, setTallasPorProducto] = useState<
-    Record<string, { id: string; nombre: string; cantidad_ventas: number }[]>
+    Record<string, TallaOpc[]>
   >({});
   const [productoId, setProductoId] = useState("");
   const [tallaStock, setTallaStock] = useState("");
@@ -2326,19 +2582,20 @@ function NuevoViajeEntregaModal({
   const [cantidad, setCantidad] = useState("1");
   const [precio, setPrecio] = useState("");
   const [genero, setGenero] = useState("dama");
+  const [modo, setModo] = useState<ModoGamarra>("directo");
   const [lineas, setLineas] = useState<LineaViajeNueva[]>([]);
   const [nuevoN, setNuevoN] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    api<{ productos: { id: string; imei: string; nombre: string }[] }>("/api/productos").then(
+    api<{ productos: ProductoOpc[] }>("/api/productos").then(
       ({ data }) => setProductos(data?.productos ?? [])
     );
   }, []);
 
   function cargarTallas(pid: string) {
-    api<{ tallas: { id: string; nombre: string; cantidad_ventas: number }[] }>(
+    api<{ tallas: TallaOpc[] }>(
       "/api/tallas?producto_id=" + pid
     ).then(({ data }) => {
       const ts = data?.tallas ?? [];
@@ -2351,6 +2608,7 @@ function NuevoViajeEntregaModal({
       setTallaStock("");
       setEntalle(false);
       setTallaVendida("");
+      setModo("directo");
       cargarTallas(productoId);
     }
   }, [productoId]);
@@ -2364,6 +2622,9 @@ function NuevoViajeEntregaModal({
     return base - yaSumado;
   };
 
+  const esGamarraSel = productos.find((p) => p.id === productoId)?.es_dropship === true;
+  const sedeSel = sedeLibre(tallasPorProducto, lineas, {}, productoId, tallaStock || null);
+
   function agregar() {
     setError(null);
     if (!productoId) return;
@@ -2373,7 +2634,16 @@ function NuevoViajeEntregaModal({
       setError("Indica una cantidad válida");
       return;
     }
+    if (!tallaStock && tallasPorProducto[productoId]?.length) {
+      setError("Elige la talla");
+      return;
+    }
     const stockId = tallaStock || null;
+    const modoGamarra: ModoGamarra | null = p.es_dropship ? modo : null;
+    if (modoGamarra === "alistar" && cant > sedeSel) {
+      setError(`En la sede solo hay ${sedeSel} libre(s) de esa talla`);
+      return;
+    }
     const vendidaId = entalle ? tallaVendida || tallaStock : tallaStock;
     if (stockId && dispLocal(productoId, stockId) < cant) {
       setError(`Stock insuficiente: solo hay ${dispLocal(productoId, stockId)} disponible en esa talla`);
@@ -2382,10 +2652,14 @@ function NuevoViajeEntregaModal({
     const tallas = tallasPorProducto[productoId] ?? [];
     const stockSel = tallas.find((t) => t.id === stockId);
     const vendidaSel = tallas.find((t) => t.id === vendidaId);
-    const claveMerge = `${p.id}|${stockId}|${vendidaId}`;
+    const claveMerge = `${p.id}|${stockId}|${vendidaId}|${modoGamarra ?? ""}|${Number(precio || 0)}`;
     const idxExistente = lineas.findIndex(
-      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}` === claveMerge
+      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}|${l.gamarra_modo ?? ""}|${Number(l.precio)}` === claveMerge
     );
+    if (
+      modoGamarra === "directo" &&
+      !confirmarPedirAGamarra(p.nombre, tallas.find((t) => t.id === stockId)?.nombre ?? null, sedeSel)
+    ) return;
     if (idxExistente >= 0) {
       setLineas((prev) =>
         prev.map((l, i) =>
@@ -2410,6 +2684,8 @@ function NuevoViajeEntregaModal({
           cantidad: cant,
           precio: Number(precio || 0),
           entalle: Boolean(stockId && vendidaId && stockId !== vendidaId),
+          es_gamarra: p.es_dropship === true,
+          gamarra_modo: modoGamarra,
           genero,
           es_extra_motorizado: false,
           vpu_count: 0,
@@ -2459,6 +2735,7 @@ function NuevoViajeEntregaModal({
           precio_unitario: l.precio,
           genero: l.genero,
           es_extra_motorizado: l.es_extra_motorizado,
+          gamarra_modo: l.gamarra_modo ?? null,
         })),
       }),
     });
@@ -2548,6 +2825,9 @@ function NuevoViajeEntregaModal({
               <option value="caballero">Caballero</option>
             </Select>
           </div>
+            {esGamarraSel && tallaStock && (
+              <OrigenGamarra modo={modo} enSede={sedeSel} onChange={setModo} className="mt-3" />
+            )}
           <Button onClick={agregar} disabled={!productoId} className="mt-3 w-full">
             <span className="text-2xl leading-none">+</span> Añadir este producto
           </Button>
@@ -2572,6 +2852,7 @@ function NuevoViajeEntregaModal({
                     ? `${l.talla_stock_nombre ?? "—"} → ${l.talla_vendida_nombre ?? "Sin talla"}`
                     : l.talla_vendida_nombre ?? l.talla_stock_nombre ?? "Sin talla"}{" "}
                   · x{l.cantidad} · S/ {(l.cantidad * l.precio).toFixed(2)}
+                  {l.es_gamarra && (l.gamarra_modo === "alistar" ? " · Desde sede" : " · Desde Gamarra")}
                 </p>
               </div>
             ))}
@@ -2816,6 +3097,7 @@ function EditarPedidoModal({
         metodo_pago: metodoPago,
         partes_a_pagar: Number(partes || 1),
         observaciones: observaciones || null,
+        confirmado: true, // las consecuencias ya se mostraron en este mismo formulario
       }),
     });
     setLoading(false);
@@ -2968,6 +3250,10 @@ type LineaEditable = {
   cantidad: number;
   precio: number;
   entalle: boolean;
+  genero?: string;
+  es_extra_motorizado?: boolean;
+  es_gamarra?: boolean;
+  gamarra_modo?: ModoGamarra | null;
   esNueva?: boolean;
   eliminada?: boolean;
   originalCantidad: number;
@@ -2985,10 +3271,10 @@ function EditarProductosModal({
   detalles: Detalle[];
   onClose: () => void;
 }) {
-  const [productos, setProductos] = useState<{ id: string; imei: string; nombre: string }[]>([]);
-  const [tallas, setTallas] = useState<{ id: string; nombre: string; cantidad_ventas: number }[]>([]);
+  const [productos, setProductos] = useState<ProductoOpc[]>([]);
+  const [tallas, setTallas] = useState<TallaOpc[]>([]);
   const [tallasPorProducto, setTallasPorProducto] = useState<
-    Record<string, { id: string; nombre: string; cantidad_ventas: number }[]>
+    Record<string, TallaOpc[]>
   >({});
   const [productoId, setProductoId] = useState("");
   const [tallaStock, setTallaStock] = useState("");
@@ -2997,6 +3283,7 @@ function EditarProductosModal({
   const [cantidad, setCantidad] = useState("1");
   const [precio, setPrecio] = useState("");
   const [genero, setGenero] = useState("dama");
+  const [modo, setModo] = useState<ModoGamarra>("directo");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [nuevoN, setNuevoN] = useState(0);
@@ -3013,6 +3300,10 @@ function EditarProductosModal({
       cantidad: d.cantidad,
       precio: d.precio_unitario,
       entalle: d.entalle,
+      genero: d.genero ?? "dama",
+      es_extra_motorizado: d.es_extra_motorizado,
+      es_gamarra: d.es_gamarra ?? false,
+      gamarra_modo: d.gamarra_modo ?? null,
       originalCantidad: d.cantidad,
       originalPrecio: d.precio_unitario,
       originalTallaStock: d.talla_stock,
@@ -3020,8 +3311,10 @@ function EditarProductosModal({
     }))
   );
 
+  const [reservaInicial] = useState(() => reservadoEnSede(detalles));
+
   function cargarTallas(pid: string) {
-    api<{ tallas: { id: string; nombre: string; cantidad_ventas: number }[] }>(
+    api<{ tallas: TallaOpc[] }>(
       "/api/tallas?producto_id=" + pid
     ).then(({ data }) => {
       const ts = data?.tallas ?? [];
@@ -3031,7 +3324,7 @@ function EditarProductosModal({
   }
 
   useEffect(() => {
-    api<{ productos: { id: string; imei: string; nombre: string }[] }>("/api/productos").then(({ data }) =>
+    api<{ productos: ProductoOpc[] }>("/api/productos").then(({ data }) =>
       setProductos(data?.productos ?? [])
     );
     const ids = [...new Set(detalles.map((d) => d.producto_id))];
@@ -3044,6 +3337,7 @@ function EditarProductosModal({
       setTallaStock("");
       setEntalle(false);
       setTallaVendida("");
+      setModo("directo");
       cargarTallas(productoId);
     }
   }, [productoId]);
@@ -3085,6 +3379,9 @@ function EditarProductosModal({
     return base + (deltas[`${pid}|${tid}`] ?? 0);
   };
 
+  const esGamarraSel = productos.find((p) => p.id === productoId)?.es_dropship === true;
+  const sedeSel = sedeLibre(tallasPorProducto, lineas, reservaInicial, productoId, tallaStock || null);
+
   function agregar() {
     setError(null);
     if (!productoId) return;
@@ -3096,7 +3393,16 @@ function EditarProductosModal({
     }
     // "Talla" es la talla de stock (origen): consume stock. Si se marca "Entallar a",
     // la talla vendida (destino) se toma del select; si no, es la misma.
+    if (!tallaStock && tallasPorProducto[productoId]?.length) {
+      setError("Elige la talla");
+      return;
+    }
     const stockId = tallaStock || null;
+    const modoGamarra: ModoGamarra | null = p.es_dropship ? modo : null;
+    if (modoGamarra === "alistar" && cant > sedeSel) {
+      setError(`En la sede solo hay ${sedeSel} libre(s) de esa talla`);
+      return;
+    }
     const vendidaId = entalle ? (tallaVendida || tallaStock) : tallaStock;
     if (stockId && dispLocal(productoId, stockId) < cant) {
       setError(`Stock insuficiente: solo hay ${dispLocal(productoId, stockId)} disponible en esa talla`);
@@ -3104,10 +3410,14 @@ function EditarProductosModal({
     }
     const stockSel = tallas.find((t) => t.id === stockId);
     const vendidaSel = tallas.find((t) => t.id === vendidaId);
-    const claveMerge = `${p.id}|${stockId}|${vendidaId}`;
+    const claveMerge = `${p.id}|${stockId}|${vendidaId}|${modoGamarra ?? ""}|${Number(precio || 0)}`;
     const idxExistente = lineas.findIndex(
-      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}` === claveMerge
+      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}|${l.gamarra_modo ?? ""}|${Number(l.precio)}` === claveMerge
     );
+    if (
+      modoGamarra === "directo" &&
+      !confirmarPedirAGamarra(p.nombre, tallas.find((t) => t.id === stockId)?.nombre ?? null, sedeSel)
+    ) return;
     if (idxExistente >= 0) {
       setLineas((prev) =>
         prev.map((l, i) =>
@@ -3132,6 +3442,9 @@ function EditarProductosModal({
           cantidad: cant,
           precio: Number(precio || 0),
           entalle: Boolean(stockId && vendidaId && stockId !== vendidaId),
+          es_gamarra: p.es_dropship === true,
+          gamarra_modo: modoGamarra,
+          genero,
           esNueva: true,
           originalCantidad: cant,
           originalPrecio: Number(precio || 0),
@@ -3149,8 +3462,12 @@ function EditarProductosModal({
   }
 
   function quitar(l: LineaEditable) {
-    if (!window.confirm("¿Quitar este producto del pedido?")) return;
     setError(null);
+    if (lineas.filter((x) => !x.eliminada).length === 1) {
+      setError("El pedido no puede quedar sin productos: primero agrega el que lo reemplaza, o cierra esto y cancela el pedido.");
+      return;
+    }
+    if (!window.confirm("¿Quitar este producto del pedido?")) return;
     if (l.esNueva) {
       setLineas((prev) => prev.filter((x) => x.id !== l.id));
       return;
@@ -3162,85 +3479,30 @@ function EditarProductosModal({
     setError(null);
     setLoading(true);
 
-    // Validación local: ningún (producto,talla) de los productos en edición debe quedar negativo.
-    const productosEnEdicion = [...new Set(lineas.map((l) => l.producto_id))];
-    const negativos: { talla: { nombre: string }; disp: number }[] = [];
-    for (const pid of productosEnEdicion) {
-      for (const t of tallasPorProducto[pid] ?? []) {
-        const disp = dispLocal(pid, t.id);
-        if (disp < 0) negativos.push({ talla: t, disp });
-      }
-    }
-    if (negativos.length > 0) {
-      setError(
-        `Stock insuficiente en ${negativos[0].talla.nombre} (queda ${negativos[0].disp}). Revisa las cantidades.`
-      );
-      setLoading(false);
-      return;
-    }
-
-    const eliminadas = lineas.filter((l) => l.eliminada);
-    const modificadas = lineas.filter(
-      (l) =>
-        !l.eliminada &&
-        !l.esNueva &&
-        (l.cantidad !== l.originalCantidad ||
-          l.precio !== l.originalPrecio ||
-          l.talla_stock !== l.originalTallaStock ||
-          l.talla_vendida !== l.originalTallaVendida)
-    );
-    const nuevas = lineas.filter((l) => l.esNueva && !l.eliminada);
-
-    // Orden: primero liberar (DELETEs), luego editar, luego agregar.
-    for (const l of eliminadas) {
-      const { error: e } = await api(`/api/pedidos/${pedidoId}/detalles/${l.id}`, { method: "DELETE" });
-      if (e) {
-        setError(e);
-        setLoading(false);
-        return;
-      }
-    }
-
-    for (const l of modificadas) {
-      const { error: e } = await api(`/api/pedidos/${pedidoId}/detalles/${l.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          cantidad: Number(l.cantidad),
-          precio_unitario: Number(l.precio),
-          talla_stock: l.talla_stock,
-          talla_vendida: l.entalle ? l.talla_vendida : l.talla_stock,
-          entalle: l.entalle,
-        }),
-      });
-      if (e) {
-        setError(e);
-        setLoading(false);
-        return;
-      }
-    }
-
-    for (const l of nuevas) {
-      const { error: e } = await api(`/api/pedidos/${pedidoId}/detalles`, {
-        method: "POST",
-        body: JSON.stringify({
-          producto_id: l.producto_id,
-          talla_stock: l.talla_stock,
-          talla_vendida: l.entalle ? l.talla_vendida : l.talla_stock,
-          entalle: l.entalle,
-          cantidad: l.cantidad,
-          precio_unitario: l.precio,
-          genero,
-        }),
-      });
-      if (e) {
-        setError(e);
-        setLoading(false);
-        return;
-      }
-    }
-
+    // Todo en una sola llamada: o se guarda completo o no se cambia nada.
+    const { error: e, desistio } = await apiConfirmando(`/api/pedidos/${pedidoId}/productos`, {
+      method: "PUT",
+      body: {
+        lineas: lineas
+          .filter((l) => !l.eliminada)
+          .map((l) => ({
+            detalle_id: l.esNueva ? null : l.id,
+            producto_id: l.producto_id,
+            talla_stock: l.talla_stock,
+            talla_vendida: l.entalle ? l.talla_vendida : l.talla_stock,
+            entalle: l.entalle,
+            cantidad: Number(l.cantidad),
+            precio_unitario: Number(l.precio),
+            genero: l.genero,
+            es_extra_motorizado: l.es_extra_motorizado ?? false,
+            gamarra_modo: l.gamarra_modo ?? null,
+          })),
+      },
+      pregunta: "Al guardar estos cambios:",
+    });
     setLoading(false);
-    onClose();
+    if (e) setError(e);
+    else if (!desistio) onClose();
   }
 
   return (
@@ -3313,6 +3575,9 @@ function EditarProductosModal({
               <option value="caballero">Caballero</option>
             </Select>
             </div>
+            {esGamarraSel && tallaStock && (
+              <OrigenGamarra modo={modo} enSede={sedeSel} onChange={setModo} className="mt-3" />
+            )}
             <Button
               onClick={agregar}
               disabled={!productoId}
@@ -3450,6 +3715,30 @@ function EditarProductosModal({
                       </p>
                     </div>
                   </div>
+                  {l.es_gamarra && (
+                    <OrigenGamarra
+                      className="mt-3"
+                      modo={l.gamarra_modo ?? null}
+                      enSede={sedeLibre(
+                        tallasPorProducto,
+                        lineas.filter((x) => x.id !== l.id && !x.eliminada),
+                        reservaInicial,
+                        l.producto_id,
+                        l.talla_stock
+                      )}
+                      onChange={(m) => {
+                        const libres = sedeLibre(
+                          tallasPorProducto,
+                          lineas.filter((x) => x.id !== l.id && !x.eliminada),
+                          reservaInicial,
+                          l.producto_id,
+                          l.talla_stock
+                        );
+                        if (m === "directo" && l.gamarra_modo !== "directo" && !confirmarPedirAGamarra(l.nombre, l.talla_stock_nombre, libres)) return;
+                        actualizarLinea(l.id, { gamarra_modo: m });
+                      }}
+                    />
+                  )}
                 </div>
               ))}
           </div>

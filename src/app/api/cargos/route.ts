@@ -122,7 +122,9 @@ export async function GET(request: NextRequest) {
        talla_vendida:tallas!detalles_pedido_talla_vendida_fkey (nombre)`
     )
     .in("viaje_id", viajeIds)
-    .neq("estado", "devuelto");
+    // Solo lo que va de verdad: ni lo quitado o devuelto (oculto) ni líneas en 0 por retirar.
+    .not("estado", "in", "(oculto,devuelto)")
+    .gt("cantidad", 0);
 
   // 5. Primer pago de cada pedido (para "Fecha de pago"); solo cobros pagados.
   const { data: pagos } = await supabase

@@ -26,7 +26,7 @@ function sinStock(p: Producto): boolean {
     Object.values(porTalla).some((n) => n > 0)
   );
 }
-type Talla = { id: string; nombre: string; cantidad: number; cantidad_ventas: number };
+type Talla = { id: string; nombre: string; cantidad: number; cantidad_ventas: number; stock_sede?: number };
 type Cliente = {
   id: string;
   nombre: string;
@@ -48,7 +48,13 @@ type Linea = {
   es_extra_motorizado: boolean;
   imei: string;
   nombre: string;
+  // Solo Gamarra: de dónde sale. "directo" = desde Gamarra; "alistar" = de la sede (almacén).
+  es_gamarra?: boolean;
+  gamarra_modo?: "directo" | "alistar" | null;
 };
+
+// Aviso al guardar: línea Gamarra pedida a Gamarra aunque la sede tiene esa talla.
+type AvisoSede = { idx: number; imei: string; nombre: string; talla: string; enSede: number };
 
 type ConflictoStock = {
   producto_id: string;
@@ -130,6 +136,8 @@ export default function NuevoPedidoPage() {
   const [selEntallar, setSelEntallar] = useState(false);
   const [selTallaVendida, setSelTallaVendida] = useState("");
   const [selCantidad, setSelCantidad] = useState("1");
+  const [selModo, setSelModo] = useState<"directo" | "alistar">("directo");
+  const [avisoSede, setAvisoSede] = useState<{ confirmar: boolean; items: AvisoSede[] } | null>(null);
   const [selPrecio, setSelPrecio] = useState("");
   const [selGenero, setSelGenero] = useState("dama");
 
@@ -210,6 +218,7 @@ export default function NuevoPedidoPage() {
       setSelEntallar(false);
       setSelTallaVendida("");
       setSelCantidad("1");
+      setSelModo("directo");
       api<{ tallas: Talla[] }>("/api/tallas?producto_id=" + selProducto).then(({ data }) =>
         setTallas(data?.tallas ?? [])
       );
@@ -234,6 +243,15 @@ export default function NuevoPedidoPage() {
   const disponible = tallaSel?.cantidad_ventas ?? 0;
   const cantidadExcede = selTalla ? Number(selCantidad) > disponible : false;
   const tallasConStock = tallas.filter((t) => t.cantidad_ventas > 0);
+
+  // Gamarra: se puede pedir "desde sede" solo si la sede (almacén) tiene esa talla libre
+  // (descontando lo que ya se eligió de la sede en este mismo pedido).
+  const esGamarraSel = !!productos.find((p) => p.id === selProducto)?.es_dropship;
+  const yaDeSede = lineas
+    .filter((l) => l.producto_id === selProducto && l.talla_stock === selTalla && l.gamarra_modo === "alistar")
+    .reduce((a, l) => a + l.cantidad, 0);
+  const sedeLibre = Math.max(0, (tallaSel?.stock_sede ?? 0) - yaDeSede);
+  const modoEfectivo: "directo" | "alistar" = esGamarraSel && selModo === "alistar" && sedeLibre > 0 ? "alistar" : "directo";
 
   const filtradosProd = useMemo(() => {
     const q = prodQ.trim().toLowerCase();
@@ -290,6 +308,14 @@ export default function NuevoPedidoPage() {
     // La talla vendida (destino) se llena sola con la misma si no hay entalle.
     const tallaStockId = selTalla || null;
     const tallaVendidaIdFinal = selEntallar ? (selTallaVendida || selTalla) : selTalla;
+    const modoGamarra: "directo" | "alistar" | null = p.es_dropship ? modoEfectivo : null;
+    if (modoGamarra === "alistar" && cant > sedeLibre) {
+      setErrCampos((prev) => ({
+        ...prev,
+        cantidad: `En la sede solo hay ${sedeLibre} unidad(es) libres de esa talla.`,
+      }));
+      return;
+    }
 
     if (tallaStockId) {
       const yaEnLineas = lineas
@@ -305,9 +331,9 @@ export default function NuevoPedidoPage() {
     }
 
     // Si ya existe una línea con el mismo (producto, talla_stock, talla_vendida), mergear cantidades.
-    const claveMerge = `${p.id}|${tallaStockId}|${tallaVendidaIdFinal}`;
+    const claveMerge = `${p.id}|${tallaStockId}|${tallaVendidaIdFinal}|${modoGamarra ?? ""}`;
     const idxExistente = lineas.findIndex(
-      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}` === claveMerge
+      (l) => `${l.producto_id}|${l.talla_stock}|${l.talla_vendida}|${l.gamarra_modo ?? ""}` === claveMerge
     );
     if (idxExistente >= 0) {
       setLineas((prev) =>
@@ -333,9 +359,12 @@ export default function NuevoPedidoPage() {
           es_extra_motorizado: false,
           imei: p.imei,
           nombre: p.nombre,
+          es_gamarra: p.es_dropship === true,
+          gamarra_modo: modoGamarra,
         },
       ]);
     }
+    setSelModo("directo");
     setSelProducto("");
     setProdQ("");
     setSelTalla("");
@@ -346,10 +375,11 @@ export default function NuevoPedidoPage() {
     quitarErr("productos");
   }
 
-  async function guardar(confirmar: boolean) {
+  async function guardar(confirmar: boolean, opciones?: { saltarAviso?: boolean; lineas?: Linea[] }) {
     setErrGuardar(null);
+    const lineasUsar = opciones?.lineas ?? lineas;
     const faltas: Record<string, string> = {};
-    if (lineas.length === 0)
+    if (lineasUsar.length === 0)
       faltas.productos = selProducto
         ? "Elegiste un producto pero no lo añadiste: toca «Añadir este producto» antes de guardar."
         : "Agrega al menos un producto al pedido.";
@@ -364,6 +394,41 @@ export default function NuevoPedidoPage() {
       return;
     }
     setErrCampos({});
+
+    // Líneas Gamarra pedidas a Gamarra aunque la sede tiene esa talla: se avisa antes de guardar
+    // para que puedan cambiarlas a "desde sede" (relee el stock de la sede en este momento).
+    if (!opciones?.saltarAviso) {
+      const idsGam = [...new Set(lineasUsar.filter((l) => l.es_gamarra && l.gamarra_modo === "directo").map((l) => l.producto_id))];
+      if (idsGam.length > 0) {
+        const frescos = await Promise.all(
+          idsGam.map((pid) =>
+            api<{ tallas: Talla[] }>("/api/tallas?producto_id=" + pid).then(({ data }) => [pid, data?.tallas ?? []] as const)
+          )
+        );
+        const sedePorClave: Record<string, number> = {};
+        for (const [pid, ts] of frescos) for (const t of ts) sedePorClave[`${pid}|${t.id}`] = t.stock_sede ?? 0;
+        // Lo que este pedido ya toma de la sede (líneas "alistar") no está libre.
+        for (const l of lineasUsar) {
+          if (l.es_gamarra && l.gamarra_modo === "alistar") {
+            const k = `${l.producto_id}|${l.talla_stock}`;
+            if (k in sedePorClave) sedePorClave[k] -= l.cantidad;
+          }
+        }
+        const items: AvisoSede[] = [];
+        lineasUsar.forEach((l, idx) => {
+          if (!(l.es_gamarra && l.gamarra_modo === "directo")) return;
+          const libre = sedePorClave[`${l.producto_id}|${l.talla_stock}`] ?? 0;
+          if (libre > 0) {
+            items.push({ idx, imei: l.imei, nombre: l.nombre, talla: l.talla_stock_nombre ?? "—", enSede: libre });
+            sedePorClave[`${l.producto_id}|${l.talla_stock}`] = libre - l.cantidad;
+          }
+        });
+        if (items.length > 0) {
+          setAvisoSede({ confirmar, items });
+          return;
+        }
+      }
+    }
     setLoading(true);
 
     // Si viene comprobante (parte única y pagó), subirlo primero a Google Drive.
@@ -424,7 +489,8 @@ export default function NuevoPedidoPage() {
             : null,
         observaciones: observaciones || null,
         regalo: regalo || null,
-        lineas: lineas.map((l) => ({
+        lineas: lineasUsar.map((l) => ({
+          gamarra_modo: l.es_gamarra ? l.gamarra_modo ?? "directo" : null,
           producto_id: l.producto_id,
           talla_stock: l.talla_stock,
           talla_vendida: l.talla_vendida,
@@ -449,6 +515,27 @@ export default function NuevoPedidoPage() {
 
     router.push(`/pedidos/${data.pedido.id}`);
     router.refresh();
+  }
+
+  // "Usar el de la sede": pasa las líneas avisadas a "desde sede" (lo que no alcance en la sede
+  // se queda como Gamarra) y vuelve a guardar sin repetir el aviso.
+  function usarSede() {
+    if (!avisoSede) return;
+    const { confirmar, items } = avisoSede;
+    const nuevas: Linea[] = [];
+    lineas.forEach((l, idx) => {
+      const aviso = items.find((a) => a.idx === idx);
+      if (!aviso) {
+        nuevas.push(l);
+        return;
+      }
+      const deSede = Math.min(l.cantidad, aviso.enSede);
+      nuevas.push({ ...l, cantidad: deSede, gamarra_modo: "alistar" });
+      if (l.cantidad > deSede) nuevas.push({ ...l, cantidad: l.cantidad - deSede, gamarra_modo: "directo" });
+    });
+    setLineas(nuevas);
+    setAvisoSede(null);
+    guardar(confirmar, { saltarAviso: true, lineas: nuevas });
   }
 
   return (
@@ -790,7 +877,7 @@ export default function NuevoPedidoPage() {
               )}
             </div>
             <div className="md:col-span-2">
-            <Select label="Talla" danger={!!errCampos.talla} value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); quitarErr("talla"); quitarErr("cantidad"); }}>
+            <Select label="Talla" danger={!!errCampos.talla} value={selTalla} onChange={(e) => { setSelTalla(e.target.value); setSelTallaVendida(e.target.value); setSelCantidad("1"); setSelModo("directo"); quitarErr("talla"); quitarErr("cantidad"); }}>
                 {requiereTalla ? (
                   <>
                     <option value="" disabled hidden>Elige talla</option>
@@ -821,6 +908,45 @@ export default function NuevoPedidoPage() {
             </Select>
             {errCampos.talla && <p className="mt-1 text-xs font-medium text-red-600">{errCampos.talla}</p>}
             </div>
+            {esGamarraSel && selTalla && (
+              <div className="md:col-span-12">
+                <span className="mb-1 block text-sm font-medium text-slate-700">Se envía desde</span>
+                <div className="flex flex-wrap items-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelModo("directo")}
+                    className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
+                      modoEfectivo === "directo"
+                        ? "border-cyan-500 bg-cyan-100 text-cyan-800"
+                        : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Gamarra
+                  </button>
+                  <div className="flex flex-col items-start">
+                    {sedeLibre > 0 && (
+                      <span className="mb-0.5 text-[11px] font-semibold text-emerald-700">
+                        Hay stock en sede ({sedeLibre})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={sedeLibre <= 0}
+                      onClick={() => setSelModo("alistar")}
+                      className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
+                        sedeLibre <= 0
+                          ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                          : modoEfectivo === "alistar"
+                            ? "border-emerald-600 bg-emerald-600 text-white shadow"
+                            : "border-emerald-500 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      }`}
+                    >
+                      Sede (almacén)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="md:col-span-2">
               <label className="mb-1 flex h-5 cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-700">
                 <input
@@ -914,6 +1040,15 @@ export default function NuevoPedidoPage() {
                         <td className="px-3 py-2">
                           <span className="block font-medium">{l.imei}</span>
                           <span className="block text-xs text-slate-400">{l.nombre}</span>
+                          {l.es_gamarra && (
+                            <span
+                              className={`mt-0.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                l.gamarra_modo === "alistar" ? "bg-emerald-100 text-emerald-700" : "bg-cyan-100 text-cyan-700"
+                              }`}
+                            >
+                              {l.gamarra_modo === "alistar" ? "Desde sede" : "Desde Gamarra"}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-slate-600">{l.talla_vendida_nombre ?? "Sin talla"}</td>
                         <td className="px-3 py-2 text-slate-600">
@@ -981,6 +1116,38 @@ export default function NuevoPedidoPage() {
             setCliente(c);
           }}
         />
+      )}
+
+      {avisoSede && (
+        <Modal
+          open
+          onClose={() => setAvisoSede(null)}
+          title="Hay stock en la sede"
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const { confirmar } = avisoSede;
+                  setAvisoSede(null);
+                  guardar(confirmar, { saltarAviso: true });
+                }}
+              >
+                Pedir de Gamarra igual
+              </Button>
+              <Button onClick={usarSede}>Usar el de la sede</Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            {avisoSede.items.map((a) => (
+              <p key={a.idx} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                Hay <strong>{a.enSede}</strong> ({a.nombre}) talla <strong>{a.talla}</strong> en almacén.
+              </p>
+            ))}
+            <p className="text-sm text-slate-600">¿Seguro que quieres pedirlo de Gamarra?</p>
+          </div>
+        </Modal>
       )}
 
       {conflictos && (

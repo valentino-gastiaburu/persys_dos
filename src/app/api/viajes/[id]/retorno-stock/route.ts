@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireRoles } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { recalcularEstadoViaje } from "@/lib/pedidos";
 
 // POST /api/viajes/[id]/retorno-stock
 // Devuelve productos al almacén desde cualquier viaje que tenga unidades pendientes.
@@ -31,8 +32,14 @@ export async function POST(
     .eq("id", id)
     .single();
   if (!viaje) return Response.json({ error: "Viaje no encontrado" }, { status: 404 });
-  if (viaje.estado === "terminado") {
-    return Response.json({ error: "El viaje ya fue terminado" }, { status: 400 });
+  if (viaje.tipo !== "entrega") {
+    return Response.json({ error: "En un viaje de regreso escanea la prenda como devolución" }, { status: 400 });
+  }
+  if (viaje.estado === "enviado" || viaje.estado === "terminado") {
+    return Response.json(
+      { error: "Ese viaje ya salió. Si la clienta devuelve la prenda, la vendedora debe crear un viaje de regreso." },
+      { status: 400 }
+    );
   }
 
   // Buscar producto_unico por QR o por producto_id + talla_id
@@ -45,14 +52,14 @@ export async function POST(
       .maybeSingle();
     unico = data;
   } else {
-    // Búsqueda manual: buscar un producto_unico con el producto+talla que NO esté en_almacen
+    // Búsqueda manual: una unidad de ese producto y talla que este viaje tenga por regresar.
     const { data } = await supabase
       .from("productos_unicos")
-      .select("id, producto_id, talla_id, estado, codigo_qr")
+      .select("id, producto_id, talla_id, estado, codigo_qr, viaje_producto_unicos!inner(viaje_id, estado)")
       .eq("producto_id", body.producto_id)
       .eq("talla_id", body.talla_id)
-      .neq("estado", "en_almacen")
-      .neq("estado", "eliminado")
+      .eq("viaje_producto_unicos.viaje_id", id)
+      .in("viaje_producto_unicos.estado", ["alistado", "enviado"])
       .limit(1)
       .maybeSingle();
     unico = data;
@@ -73,87 +80,19 @@ export async function POST(
     .maybeSingle();
 
   if (!vpu) {
-    // Fuzzy match: buscar cualquier VPU no-devuelto del viaje
-    const { data: otrosPendientes } = await supabase
-      .from("viaje_producto_unicos")
-      .select("id, detalle_pedido_id")
-      .eq("viaje_id", id)
-      .not("estado", "eq", "devuelto")
-      .not("estado", "eq", "pendiente")
-      .limit(1);
-
-    if (otrosPendientes && otrosPendientes.length > 0) {
-      const vpuAlternativo = otrosPendientes[0];
-
-      await supabase
-        .from("viaje_producto_unicos")
-        .update({ estado: "devuelto", fecha_enviado: new Date().toISOString() })
-        .eq("id", vpuAlternativo.id);
-
-      await supabase
-        .from("productos_unicos")
-        .update({ estado: "en_almacen", fecha_salida: null })
-        .eq("id", unico.id);
-
-      await supabase.from("movimientos_stock").insert({
-        tipo: "entrada",
-        producto_id: unico.producto_id,
-        talla_id: unico.talla_id,
-        cantidad: 1,
-        referencia_tipo: "viaje",
-        referencia_id: id,
-        persona_id: user.id,
-        nota: `Devolución al stock viaje ${viaje.codigo}`,
-      });
-
-      await supabase.from("historial_producto_unicos").insert({
-        producto_unico_id: unico.id,
-        evento: "devuelto",
-        pedido_id: viaje.pedido_id,
-        viaje_id: id,
-        detalle_pedido_id: vpuAlternativo.detalle_pedido_id,
-        persona_id: user.id,
-        nota: `Devuelto al almacén (viaje ${viaje.codigo})`,
-      });
-
-      const { count: pendientesRestantes } = await supabase
-        .from("viaje_producto_unicos")
-        .select("id", { count: "exact", head: true })
-        .eq("viaje_id", id)
-        .not("estado", "eq", "devuelto")
-        .not("estado", "eq", "pendiente");
-
-      await registrarAuditoria({
-        user,
-        entidad: "viaje",
-        entidad_id: id,
-        entidad_ref: viaje.codigo,
-        sub_entidad: "producto_unico",
-        sub_entidad_id: unico.id,
-        sub_entidad_ref: unico.codigo_qr ?? codigoQr ?? null,
-        accion: "devolver_stock",
-        campo: "estado",
-        valor_anterior: unico.estado,
-        valor_nuevo: "en_almacen",
-        nota: `Devolvió ${codigoQr || "producto"} al stock motorizado (viaje ${viaje.codigo})`,
-      });
-
-      return Response.json({
-        ok: true,
-        producto_devuelto: { id: unico.id, producto_id: unico.producto_id, codigo_qr: codigoQr || null },
-        pendientes_restantes: pendientesRestantes ?? 0,
-        completado: (pendientesRestantes ?? 0) === 0,
-      }, { status: 200 });
-    }
-
     return Response.json({ error: "Ese producto no está pendiente de retorno en este viaje" }, { status: 400 });
   }
 
   // Match exacto: marcar VPU como devuelto
-  await supabase
+  const { data: marcada } = await supabase
     .from("viaje_producto_unicos")
-    .update({ estado: "devuelto", fecha_enviado: new Date().toISOString() })
-    .eq("id", vpu.id);
+    .update({ estado: "devuelto" })
+    .eq("id", vpu.id)
+    .neq("estado", "devuelto")
+    .select("id");
+  if (!marcada || marcada.length === 0) {
+    return Response.json({ error: "Esa prenda ya fue regresada" }, { status: 409 });
+  }
 
   // Restaurar stock: producto vuelve al almacén
   await supabase
@@ -161,8 +100,8 @@ export async function POST(
     .update({ estado: "en_almacen", fecha_salida: null })
     .eq("id", unico.id);
 
-  // Kardex: entrada de stock
-  await supabase.from("movimientos_stock").insert({
+  // Kardex: solo si la unidad había salido del almacén.
+  if (unico.estado !== "almacen_espera") await supabase.from("movimientos_stock").insert({
     tipo: "entrada",
     producto_id: unico.producto_id,
     talla_id: unico.talla_id,
@@ -191,6 +130,8 @@ export async function POST(
     .eq("viaje_id", id)
     .not("estado", "eq", "devuelto")
     .not("estado", "eq", "pendiente");
+
+  if (viaje.estado !== "cancelado") await recalcularEstadoViaje(id, user.id);
 
   await registrarAuditoria({
     user,

@@ -5,7 +5,7 @@
 > `NOTAS_PROYECTO.md`. Si algo del código contradice esto, es una **inconsistencia**
 > y hay que plantearla, no ignorarla.
 >
-> Última actualización: 16/ago/2026
+> Última actualización: 30/dic/2026
 
 ---
 
@@ -116,11 +116,8 @@
 
 **Manuales** (tabla de pedidos y detalle, `POST /api/pedidos/[id]/estado`):
 - `borrador`/`solicitado` → `confirmado` (botón Confirmar, usa `/confirmar`), `cancelado`
-- `confirmado` → `solicitado` (Volver a Solicitar), `cancelado`
-- `POST /api/pedidos/[id]/cancelar` (controller/admin, desde cualquier estado): cancela
-  los viajes no terminados y devuelve a stock **solo** las unidades que siguen en
-  almacén (`almacen_espera`). Las que están en camino o entregadas NO se tocan (quedan
-  en "Pendientes a regresar al stock"); no se registra kardex porque nunca hubo salida.
+- `confirmado`/`alistado` → `solicitado` (Regresar a Solicitado), `cancelado`
+- Reglas completas de cancelar y regresar: ver **§7 Consistencia**.
 - **`devuelto` (pedido):** lo asigna el escáner de almacén. Si se escanea (en **Escanear**
   o en **Conteo**) una unidad que figura como **enviada** (`en_viaje`), se muestra el
   pedido y la fecha del viaje y aparece **"Regresar al stock"** (también para unidades
@@ -280,24 +277,19 @@
 #### 4.6.1 Cancelación de viajes
 
 - Solo se pueden cancelar viajes `programado` o `alistado`.
-- **Cancelación de viaje de entrega:** los productos **NO se restauran automáticamente**
-  a `en_almacen`. Quedan donde estén (`almacen_espera` si estaban alistados,
-  `en_viaje` si estaban enviados, etc.) hasta que personal de almacén los devuelva
-  manualmente via la sección "Pendientes a regresar al stock"
-  (`POST /api/viajes/[id]/retorno-stock`). Solo se desvinculan los detalles del viaje
-  (`viaje_id = null`). Se registra en historial si el estado del pedido cambió.
-- **Cancelación de viaje de recojo:** los detalles del recojo se eliminan, los detalles
-  originales se restauran (cantidades y estado), y el viaje se marca como `cancelado`.
-  Las unidades del recojo que estaban pre-asignadas quedan como VPU pendientes.
+- **Viaje de entrega:** si es el único, cancelarlo **es** cancelar el pedido (se avisa). Si hay otros, sus
+  productos salen del pedido (baja el total) pero **quedan escritos en el viaje cancelado**: es la foto de lo
+  que iba. Las unidades alistadas quedan en "Pendientes a regresar al stock" hasta que almacén las guarde.
+- **Viaje de recojo:** las prendas vuelven a contar como entregadas y el total sube otra vez. No se puede
+  cancelar si almacén ya recibió alguna.
 
 #### 4.6.2 Retorno de stock manual
 
-- Nuevo endpoint `POST /api/viajes/[id]/retorno-stock` para devolver productos al
-  almacén desde **cualquier viaje** que tenga unidades pendientes (cancelados o
-  recojos activos). Roles: `almacen`, `controller`, `admin`.
+- `POST /api/viajes/[id]/retorno-stock` regresa al almacén unidades de un viaje de entrega cancelado o
+  todavía sin enviar. Solo acepta unidades **de ese viaje**. Roles: `almacen`, `controller`, `admin`.
 - Acepta escaneo QR (`codigo_qr`) o búsqueda manual (`producto_id + talla_id`).
 - Flujo: marca la VPU como `devuelto`, restaura el `productos_unico` a `en_almacen`,
-  crea kardex entrada + historial.
+  crea historial y, solo si la unidad había salido, kardex de entrada.
 - En Almacén/Viajes, la sección **"Pendientes a regresar al stock"** (tabla amber)
   muestra viajes con `pendientes_retorno > 0`. Solo muestra viajes **cancelados** o
   de **recojo activo**. Incluye panel inline con escaneo y búsqueda manual.
@@ -310,19 +302,12 @@
     y pasa a "Pendientes de devolver". Almacén debe retirar esas unidades.
   - **Eliminar (✕) con VPU**: pone cantidad a 0. Sin VPU → desaparece del listado.
     Con VPU → todos quedan como pendientes de devolver.
-  - **Sin duplicados**: no se puede agregar un producto que ya esté en el viaje
-    (mismo `producto_id + talla_stock + talla_vendida`).
+  - **Repetidos**: el mismo producto, talla, origen y precio se suma; con distinto precio queda en otra línea.
   - **Restaurar**: en la sección "Pendientes de devolver", el botón Restaurar devuelve
     la cantidad a `vpu_count` (normaliza el exceso).
-  - **Bloqueo de estado del pedido**: si hay pendientes de retiro, el pedido no puede
-    cambiar de estado (confirmar, revertir a solicitado). Se muestra badge rojo
+  - Con unidades por retirar **no se puede enviar** el viaje. Se muestra badge rojo
     "Pendiente de retiro de productos (N u.)".
-  - **Backend**: los handlers `vpus_a_restar` y `detalles_a_desvincular` fueron
-    eliminados. El backend acepta solo `lineas[]` y maneja:
-    - Re-vincular huérfanos (viaje_id = null) si tienen `detalle_id`
-    - Actualizar cantidades existentes (incluyendo cantidad = 0)
-    - Insertar nuevos detalles
-    - Eliminar detalles sin VPU que ya no están en las lineas
+  - Backend: todo pasa por `guardarLineas` (`src/lib/lineas.ts`).
 
 ### 4.7 Pedido = colección de viajes (viajes extra y devoluciones)
 
@@ -395,8 +380,10 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 - **Contenido del Cargo de Agencia:**
   - **ENVÍO:** Remitente (datos de la dueña desde configuración) + Destinatario (cliente:
     nombre/DNI/celular/ciudad/dirección/empresa) + productos resumidos + regalo.
-  - **VISITA:** sin remitente (solo Destinatario: nombre/celular/ciudad/dirección) + Fecha
-    Envío + Resumen de Productos + Regalo, con bloque OBS (observaciones).
+  - **VISITA:** Remitente (igual que en envío, desde el 30/dic/2026) + Destinatario
+    (nombre/celular/ciudad/dirección) + Fecha Envío + Productos + Regalo + Obs.
+- **Formato compacto:** ficha de casillas alineadas (etiqueta arriba, dato debajo) para que cada cargo sea bajo y entren
+  más por hoja. Un texto largo baja de línea dentro de su casilla (`CargoPartes.tsx`).
 
 ---
 
@@ -412,12 +399,7 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 
 ## 6. Inconsistencias / puntos a proponer (discutir con el usuario)
 
-1. **Revertir confirmado → solicitado** deja el viaje de entrega ya creado y el
-   primer pago ya registrado. ¿Deben revertirse o anularse también?
-2. ~~**Cancelar un pedido confirmado**: ¿qué pasa con el viaje programado y las~~
-   ~~unidades que ya se alistaron?~~ **RESUELTO:** al cancelar un viaje de entrega,
-   los productos NO se restauran automáticamente. Quedan donde estén hasta que
-   almacén los devuelva manualmente via "Pendientes a regresar al stock".
+1. ~~Revertir confirmado → solicitado~~ y 2. ~~Cancelar un pedido confirmado~~: **RESUELTO**, ver §7.
 3. **Password en texto plano** (riesgo; MVP). ¿Migrar a hash?
 4. **Pendientes SQL**: `03_tandas`, `04_tallas`, `05_pedidos_equipo`,
    `07_talla_stock_vendida` y `08_viajes_extras` ya están en Supabase
@@ -446,9 +428,9 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
   - **"Se envía directo desde Gamarra"**: sin escaneo; la línea cuenta como completa y no entra en el total "Alistadas".
   - **"Alistar (lo tengo en almacén)"**: se escanea una unidad real como cualquier producto (típico cuando una devolución dejó stock Gamarra en almacén).
 - **Si no hay stock en almacén** de esa línea: sale directo desde Gamarra sin preguntar. Un viaje que solo tiene líneas así (sin decisión previa ni unidades alistadas) **no se muestra a la encargada de almacén** (rol `almacen`); admin/controller/vendedoras lo siguen viendo. Los viajes mixtos sí se muestran.
-- Mientras una línea con stock esté **sin decidir**, el viaje no se puede marcar como alistado. Solo se decide/cambia con el viaje `programado`; no se puede pasar a "directo" si ya hay unidades alistadas.
+- Mientras una línea con stock esté **sin decidir**, el viaje no se puede marcar como alistado. Se puede cambiar mientras el viaje no se haya enviado; no se puede pasar a "directo" si ya hay unidades alistadas.
 - Se guarda en `detalles_pedido.gamarra_modo` (`directo` | `alistar` | NULL), migración `supabase/26_gamarra_modo.sql`. Viajes ya alistados/enviados con NULL se tratan como directo (o alistar si tienen unidades).
-- Editar las líneas de un viaje (reemplazo total) reinicia la decisión.
+- Editar las líneas de un viaje **conserva** la decisión de cada línea.
 
 ## Eliminar productos: solicitud y aprobación
 
@@ -456,3 +438,52 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 - Vendedora/agendadora/almacén: en Editar producto aparece **"Solicitar eliminación"** (motivo obligatorio). Mientras esté pendiente se avisa "esperando aprobación" y no se puede duplicar.
 - Admin/controller: ven arriba en Productos el cuadro **"Solicitudes de eliminación pendientes"** con el producto, quién lo pidió y el motivo, y botones **Rechazar** / **Aprobar y eliminar** (al aprobar se elimina en el acto). También pueden eliminar directo (con su DNI).
 - Tabla `solicitudes_eliminar_producto` (migración `supabase/27_solicitudes_eliminar_producto.sql`).
+
+## Gamarra: la vendedora elige "Gamarra" o "Sede" por línea (30/dic/2026)
+- Al agregar un producto Gamarra (Nuevo pedido, Editar productos, Editar viaje, Nuevo viaje de entrega) se elige **por línea** de dónde sale: **Gamarra** (directo,
+  por defecto) o **Sede** (almacén). "Sede" solo se puede elegir si hay stock libre de esa talla en almacén
+  (verde + nota "Hay stock en sede"); si no, el botón sale gris y bloqueado.
+- Si al guardar hay líneas pedidas a Gamarra y la sede tiene esa talla, sale el aviso "Hay N (producto) talla X en
+  almacén, ¿seguro que quieres pedirlo de Gamarra?" con "Pedir de Gamarra igual" / "Usar el de la sede".
+- La decisión se guarda en `detalles_pedido.gamarra_modo` (`directo` / `alistar`). Las líneas "alistar" **reservan
+  stock** de la sede; las "directo" no.
+- En el viaje: las líneas `directo` se consideran **ya alistadas** (nada que escanear). Si todas las líneas del viaje
+  son Gamarra directo, el viaje pasa solo a **alistado** (se puede enviar sin escanear); en la lista de viajes se ve
+  celeste con la etiqueta "Directo Gamarra". En el pedido la línea dice "Directo Gamarra" en vez de "Por alistar".
+- A una línea "directo" no se le puede alistar una unidad: primero se cambia a "alistar".
+- Almacén puede seguir cambiando "directo" ↔ "alistar" mientras el viaje no se haya enviado.
+
+## 7. Consistencia: qué arrastra cada acción (30/dic/2026)
+
+**Principios.** Un viaje es la foto de lo que pasó. La suma de los viajes de entrega (menos lo devuelto) es el
+pedido. Toda acción que cambia otras partes **avisa qué conlleva y pide confirmación**, o dice que **no se puede**
+y qué hacer en su lugar. Nada se guarda a medias.
+
+| Acción | Qué pasa |
+|---|---|
+| Quitar el último producto (pedido o viaje) | **No se puede**: agregar otro antes, o cancelar. |
+| Pedido que ya estaba sin productos | Aviso rojo para agregar productos o cancelarlo. No se puede confirmar. |
+| Editar productos | Revisa stock antes de guardar y recalcula total, resumen, estado y deuda. Avisa si la clienta queda con saldo a favor, si vuelve a deber, si hay unidades por retirar o si el viaje vuelve a Programado. |
+| Regresar a Solicitado | Desde confirmado o alistado. Anula el viaje, lo alistado vuelve al stock, los pagos se conservan. **No se puede** si algo ya salió de almacén. |
+| Confirmar otra vez | Crea un viaje nuevo con los datos actuales. No repite el primer pago ni los cobros. |
+| Cancelar pedido | Antes de que salga: vendedora, agendadora, controller, admin. En la calle o `devuelto`: solo controller y admin. Avisa del viaje, las unidades y el dinero cobrado. **No se puede** con productos entregados: se registra un viaje de regreso. |
+| Enviar viaje | **No se puede** si faltan o sobran unidades alistadas, o hay un Gamarra sin decidir. |
+| Crear / editar regreso | Solo de lo que la clienta tiene. Si ya se recibió algo, no se edita ni se cancela. |
+| La clienta devuelve otra unidad igual | Se acepta si es de la misma línea entregada. |
+| Regreso con Gamarra sin QR | Almacén lo cierra con "Confirmar que llegó" (primero escanea lo que sí tiene QR). |
+| Registrar pago | **No se puede** más que la deuda, ni en un pedido cancelado, ni dos veces por doble clic. |
+
+**Saldo a favor** = pagado − total cuando es positivo; en un pedido cancelado es todo lo pagado. Se muestra en el
+pedido y en la lista. La app **no registra** la devolución del dinero (pendiente de definir).
+
+### Avisos y alertas (31/dic/2026)
+
+- **Un viaje de entrega se puede modificar sin límite hasta que se registra su salida.** Después, la pantalla explica
+  por qué no se puede y qué hacer (nuevo viaje de entrega o viaje de regreso).
+- **Modificado tras alistar:** si ya hay prendas alistadas y cambian los productos o la fecha, la vendedora ve un aviso
+  para que se lo diga a almacén. Almacén ve la etiqueta "Modificado" en la lista y, dentro del viaje, el antes y el ahora.
+- **Devolución sin registrar:** si pasó la fecha del regreso y faltan prendas por recibir, se alerta en el pedido, en la
+  lista de almacén y en el viaje. Puede ser que almacén olvidó registrarla o que la clienta no devolvió.
+- **"Marcar entregado"** está en el pedido y en almacén, en cada viaje enviado (no si el pedido está `devuelto`).
+- **Pendiente de decidir:** monto acordado distinto al precio en una devolución (hoy se descuenta el precio completo),
+  avisos de pagos al crear un regreso u otra entrega, y cómo cerrar un regreso cuya prenda nunca llega.

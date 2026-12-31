@@ -622,7 +622,7 @@ en una sola hoja** (NO una página por viaje: cada "cargo" es `break-inside-avoi
 
 **CargoAgencia:**
 - ENVIO: Remitente (dueña de `config`) + Destinatario (cliente) + Productos + Regalo.
-- VISITA: **sin remitente** (solo Destinatario/cliente) + Fecha Envio + Resumen de Productos +
+- VISITA: Remitente (agregado el 30/dic/2026) + Destinatario/cliente + Fecha Envio + Resumen de Productos +
   Regalo + bloque OBS (observaciones). Header indica "Visita".
 
 ### Configuración (`configuraciones` clave/valor, se edita en Admin)
@@ -1124,3 +1124,18 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - Los pedidos ocultos no salen en pedidos, pagos, métricas ni reporte; sus viajes tampoco salen en almacén/viajes,
   cargos ni mensajes a motorizado (helper `idsPedidosOcultos` en `src/lib/pedidos.ts`). Se sigue pudiendo entrar
   por URL directa al detalle.
+
+## QA y consistencia pedido ↔ viajes ↔ pagos ↔ stock (30/dic/2026)
+- Reglas de negocio: DOCUMENTO_FUNCIONAL.md §7. Código: `src/lib/lineas.ts` (editar productos), `cancelar.ts`
+  (cancelar / regresar), `recojos.ts` (regresos), `alistar.ts` (apartar unidad) y `refrescarPedido` /
+  `recalcularEstadoViaje` en `pedidos.ts`. **No escribir líneas, totales ni estados por fuera de ahí.**
+- Avisos: la API responde 409 `{ requiere_confirmacion, avisos }` sin cambiar nada; se repite con
+  `confirmado: true`. `simular: true` solo consulta. En pantalla: `apiConfirmando` (`src/lib/api.ts`).
+- Las líneas quitadas no se borran (hay FKs desde VPU e historial): quedan `oculto`. El RPC `replace_viaje_detalles` ya no se usa.
+- No hay transacciones: antes de mover unidades se "toma" el registro con un update condicionado al estado previo.
+- **"Marcar entregado"** en `/almacen/[id]` nunca aparecía (estaba dentro del bloque de viajes `activo`); ahora sale en
+  todo viaje de entrega `enviado`, con confirmación. `qa/pantallas.mjs` cubre el flujo producto → pedido → alistar → entregar.
+- Pruebas: carpeta `qa/` (ver `qa/README.md`). Corren en una base local, nunca en la real. Correrlas al tocar
+  pedidos, viajes, pagos o stock.
+- "Modificado" (`cambiosTrasAlistar`, `src/lib/pedidos.ts`, sale de la auditoría) y "devolución sin registrar"
+  (`devolucionSinRegistrar`, `src/lib/retraso.ts`) son **derivados**, no se guardan en BD. Reglas: DOCUMENTO_FUNCIONAL.md §7.

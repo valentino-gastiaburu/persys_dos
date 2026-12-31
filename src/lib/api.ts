@@ -59,6 +59,36 @@ export async function api<T = any>(
   }
 }
 
+// Para acciones con consecuencias (cancelar, regresar, editar productos): el servidor responde
+// "requiere_confirmacion" con la lista de lo que va a pasar; se le muestra a la persona y, si
+// acepta, se repite ya confirmada. siempre: preguntar aunque no haya consecuencias.
+export async function apiConfirmando<T = any>(
+  url: string,
+  opts: { method: string; body?: Record<string, any>; pregunta: string; siempre?: boolean }
+): Promise<{ data: T | null; error: string | null; desistio: boolean }> {
+  const enviar = async (extra: Record<string, any>) => {
+    const res = await fetch(url, {
+      method: opts.method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(opts.body ?? {}), ...extra }),
+    });
+    return { ok: res.ok, status: res.status, json: await res.json().catch(() => ({})) };
+  };
+  try {
+    let r = await enviar(opts.siempre ? { simular: true } : {});
+    if (r.json?.requiere_confirmacion) {
+      const avisos: string[] = r.json.avisos ?? [];
+      const texto = [opts.pregunta, ...avisos.map((a) => `• ${a}`)].join("\n\n");
+      if (!window.confirm(texto)) return { data: null, error: null, desistio: true };
+      r = await enviar({ confirmado: true });
+    }
+    if (!r.ok) return { data: null, error: r.json?.error ?? `Error ${r.status}`, desistio: false };
+    return { data: r.json as T, error: null, desistio: false };
+  } catch (e) {
+    return { data: null, error: "Error de conexión: " + String(e), desistio: false };
+  }
+}
+
 export function useLogout() {
   const router = useRouter();
   return async () => {
