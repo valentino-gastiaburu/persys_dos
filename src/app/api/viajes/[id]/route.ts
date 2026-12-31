@@ -277,9 +277,19 @@ export async function PATCH(
     if (orden.indexOf(nuevoEstado) < orden.indexOf(viaje.estado)) {
       return Response.json({ error: "No se puede retroceder el estado" }, { status: 400 });
     }
+    const sit = nuevoEstado === "alistado" || nuevoEstado === "enviado" ? await situacionViaje(id) : null;
+    // Lo que sale completo desde Gamarra no pasa por almacén: lo envía ventas desde el pedido.
+    if (nuevoEstado === "enviado" && sit?.soloDirecto && user.rol === "almacen") {
+      return Response.json(
+        { error: "Este viaje sale directo desde Gamarra, no de almacén. La vendedora lo marca como enviado desde el pedido." },
+        { status: 403 }
+      );
+    }
     // Sin saltos: programado → alistado → enviado → terminado (un viaje no se
-    // puede enviar sin alistar, ni terminar sin haberse enviado).
-    if (orden.indexOf(nuevoEstado) - orden.indexOf(viaje.estado) > 1) {
+    // puede enviar sin alistar, ni terminar sin haberse enviado). Si todo sale directo
+    // desde Gamarra no hay nada que alistar y se puede enviar de una vez.
+    const directoAEnviado = nuevoEstado === "enviado" && viaje.estado === "programado" && sit?.soloDirecto;
+    if (orden.indexOf(nuevoEstado) - orden.indexOf(viaje.estado) > 1 && !directoAEnviado) {
       return Response.json(
         { error: `El viaje debe pasar primero por "${orden[orden.indexOf(viaje.estado) + 1]}"` },
         { status: 400 }
@@ -293,8 +303,7 @@ export async function PATCH(
       );
     }
 
-    if (nuevoEstado === "alistado" || nuevoEstado === "enviado") {
-      const sit = await situacionViaje(id);
+    if (sit) {
       if (sit.sinDecidir > 0) {
         return Response.json(
           { error: "Indica para cada producto Gamarra si se envía directo desde Gamarra o se alista" },

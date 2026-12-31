@@ -448,7 +448,7 @@ excluyen). Cada viaje imprime dos documentos A4: **Cargo de Despacho** y **Cargo
 - La decisión se guarda en `detalles_pedido.gamarra_modo` (`directo` / `alistar`). Las líneas "alistar" **reservan
   stock** de la sede; las "directo" no.
 - En el viaje: las líneas `directo` se consideran **ya alistadas** (nada que escanear). Si todas las líneas del viaje
-  son Gamarra directo, el viaje pasa solo a **alistado** (se puede enviar sin escanear); en la lista de viajes se ve
+  son Gamarra directo, el viaje pasa solo a **alistado** (ventas lo envía desde el pedido); en la lista de viajes se ve
   celeste con la etiqueta "Directo Gamarra". En el pedido la línea dice "Directo Gamarra" en vez de "Por alistar".
 - A una línea "directo" no se le puede alistar una unidad: primero se cambia a "alistar".
 - Almacén puede seguir cambiando "directo" ↔ "alistar" mientras el viaje no se haya enviado.
@@ -484,6 +484,9 @@ pedido y en la lista. La app **no registra** la devolución del dinero (pendient
   para que se lo diga a almacén. Almacén ve la etiqueta "Modificado" en la lista y, dentro del viaje, el antes y el ahora.
 - **Devolución sin registrar:** si pasó la fecha del regreso y faltan prendas por recibir, se alerta en el pedido, en la
   lista de almacén y en el viaje. Puede ser que almacén olvidó registrarla o que la clienta no devolvió.
+- **Quién envía:** si todo el viaje sale directo desde Gamarra, lo envía **ventas** con "Enviar" en el pedido; almacén no
+  puede (la API responde 403 al rol `almacen`) y en su pantalla solo ve que no hay nada que alistar. Si el viaje lleva
+  al menos una prenda de almacén, lo envía almacén, incluido lo de Gamarra.
 - **"Marcar entregado"** está en el pedido y en almacén, en cada viaje enviado (no si el pedido está `devuelto`).
 - **Pendiente de decidir:** monto acordado distinto al precio en una devolución (hoy se descuenta el precio completo),
   avisos de pagos al crear un regreso u otra entrega, y cómo cerrar un regreso cuya prenda nunca llega.

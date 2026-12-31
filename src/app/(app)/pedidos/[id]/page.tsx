@@ -151,6 +151,7 @@ type Viaje = {
   retrasado?: boolean;
   recibidas?: number;
   sin_registrar?: number;
+  solo_directo?: boolean; // todo sale directo desde Gamarra: se envía desde aquí
   fecha: string | null;
   fecha_devolucion: string | null;
   direccion: string | null;
@@ -400,6 +401,14 @@ export default function PedidoDetallePage() {
     if (!window.confirm(`¿Confirmas que la clienta ya recibió el viaje ${viaje.codigo}?`)) return;
     setError(null);
     const { error } = await api(`/api/viajes/${viaje.id}`, { method: "PATCH", body: JSON.stringify({ estado: "terminado" }) });
+    if (error) setError(error);
+    else await cargar();
+  }
+
+  async function enviarDirecto(viaje: Viaje) {
+    if (!window.confirm(`¿Confirmas que el viaje ${viaje.codigo} ya salió desde Gamarra? Después ya no se podrán cambiar sus productos.`)) return;
+    setError(null);
+    const { error } = await api(`/api/viajes/${viaje.id}`, { method: "PATCH", body: JSON.stringify({ estado: "enviado" }) });
     if (error) setError(error);
     else await cargar();
   }
@@ -959,6 +968,7 @@ export default function PedidoDetallePage() {
                       onCancel={(vj) => setCancelarViajeId(vj.id)}
                       // Con prendas ya regresadas a almacén no se marca entregado: se registra el regreso.
                       onEntregado={pedido.estado === "devuelto" ? undefined : marcarEntregado}
+                      onEnviar={enviarDirecto}
                       hayPendiente={hayEntregaPendiente}
                     />
                   ))}
@@ -2273,7 +2283,7 @@ function porQueNoSeEdita(v: Viaje, hayPendiente = false, sePuedeEntregar = true)
       : null;
   }
   if (v.estado === "enviado") {
-    return `Este viaje ya salió de almacén, así que sus productos ya no se pueden cambiar. ${otro}${sePuedeEntregar ? " Cuando la clienta reciba este viaje, márcalo como entregado." : ""}`;
+    return `Este viaje ya salió${v.solo_directo ? "" : " de almacén"}, así que sus productos ya no se pueden cambiar. ${otro}${sePuedeEntregar ? " Cuando la clienta reciba este viaje, márcalo como entregado." : ""}`;
   }
   if (v.estado === "terminado") {
     return `La clienta ya recibió este viaje, así que sus productos ya no se pueden cambiar. ${otro} Si quiere devolver o cambiar una prenda, crea un viaje de regreso.`;
@@ -2287,6 +2297,7 @@ function ViajeCard({
   onEdit,
   onCancel,
   onEntregado,
+  onEnviar,
   hayPendiente,
 }: {
   viaje: Viaje;
@@ -2295,6 +2306,7 @@ function ViajeCard({
   onEdit?: (viaje: Viaje) => void;
   onCancel?: (viaje: Viaje) => void;
   onEntregado?: (viaje: Viaje) => void;
+  onEnviar?: (viaje: Viaje) => void;
 }) {
   const esRegreso = viaje.tipo === "recojo";
   const tieneInconsistencia = (inconsistencias ?? []).length > 0;
@@ -2302,6 +2314,7 @@ function ViajeCard({
   // Un regreso con prendas ya recibidas no se edita ni se cancela: solo falta que llegue el resto.
   const esActivo = (viaje.estado === "programado" || viaje.estado === "alistado") && recibidas === 0;
   const esTerminado = viaje.estado === "enviado" || viaje.estado === "terminado";
+  const seEnviaAqui = esActivo && Boolean(viaje.solo_directo) && Boolean(onEnviar);
 
   const borderClass = esRegreso
     ? esTerminado ? "border-red-200" : "border-red-400"
@@ -2336,6 +2349,11 @@ function ViajeCard({
             Marcar entregado
           </Button>
         )}
+        {seEnviaAqui && (
+          <Button size="sm" variant="success" onClick={() => onEnviar!(viaje)}>
+            Enviar
+          </Button>
+        )}
         {esActivo && onEdit && (
           <Button size="sm" variant="secondary" onClick={() => onEdit(viaje)}>
             Editar
@@ -2366,6 +2384,11 @@ function ViajeCard({
               la nueva fecha.
             </p>
           </div>
+        )}
+        {seEnviaAqui && (
+          <p className="mb-2 rounded-lg bg-cyan-50 px-3 py-2 text-xs text-cyan-800">
+            Este viaje sale directo desde Gamarra y no pasa por almacén. Cuando salga, márcalo aquí con &quot;Enviar&quot;.
+          </p>
         )}
         {onEdit && porQueNoSeEdita(viaje, hayPendiente, Boolean(onEntregado)) && (
           <p className="mb-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">{porQueNoSeEdita(viaje, hayPendiente, Boolean(onEntregado))}</p>

@@ -485,7 +485,8 @@ export async function refrescarPedido(
 // ── Situación de un viaje de entrega ─────────────────────────────────
 // Compara lo que pide cada línea con las unidades realmente alistadas (las devueltas no
 // cuentan). falta: por alistar; exceso: alistadas de más; sinDecidir: líneas Gamarra con
-// stock en la sede en las que nadie eligió Gamarra o sede.
+// stock en la sede en las que nadie eligió Gamarra o sede; soloDirecto: todo sale de Gamarra,
+// no pasa por almacén (lo envía ventas desde el pedido).
 export async function situacionViaje(viajeId: string) {
   const supabase = getSupabase();
   const [{ data: viaje }, { data: lineas }, { data: vpus }] = await Promise.all([
@@ -506,7 +507,7 @@ export async function situacionViaje(viajeId: string) {
   const stockSede = await stockAlmacenPorLinea(
     (lineas ?? []).filter((d: any) => d.productos?.es_dropship === true) as any[]
   );
-  let falta = 0, exceso = 0, sinDecidir = 0, requeridas = 0;
+  let falta = 0, exceso = 0, sinDecidir = 0, requeridas = 0, directas = 0;
   const ids = new Set<string>();
   for (const d of (lineas ?? []) as any[]) {
     ids.add(d.id);
@@ -518,6 +519,7 @@ export async function situacionViaje(viajeId: string) {
         d.gamarra_modo ??
         (n > 0 ? "alistar" : (stockSede[d.id] ?? 0) > 0 && viaje?.estado === "programado" ? null : "directo");
       if (modo === null) sinDecidir++;
+      if (modo === "directo") directas += cant;
       if (modo !== "alistar") {
         exceso += n;
         continue;
@@ -528,7 +530,8 @@ export async function situacionViaje(viajeId: string) {
   }
   // Unidades de líneas que ya no están en el viaje: también sobran.
   for (const [id, n] of Object.entries(alistadas)) if (!ids.has(id)) exceso += n;
-  return { falta, exceso, sinDecidir, requeridas, alistadas, completo: requeridas > 0 && falta === 0 && sinDecidir === 0 };
+  const soloDirecto = requeridas > 0 && directas === requeridas && exceso === 0;
+  return { falta, exceso, sinDecidir, requeridas, alistadas, soloDirecto, completo: requeridas > 0 && falta === 0 && sinDecidir === 0 };
 }
 
 // Recalcula el estado de un viaje de entrega (programado ⇄ alistado) según lo alistado,

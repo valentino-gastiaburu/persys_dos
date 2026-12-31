@@ -163,7 +163,18 @@ try {
   await ir(a, "/almacen"); ve("almacén ve la devolución sin registrar", /Hay 1 devolución que falta registrar/.test(await texto(a))); await foto(a, "22-almacen-alertas");
   await cuadra("recordatorios");
 
-  // 9. Lista
+  // 9. Directo desde Gamarra: envía ventas desde el pedido
+  await B.limpiar();
+  x = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" })]);
+  await ir(a, `/almacen/${x.v}`); ve("almacén no puede enviar lo directo", !(await hay(a, "Enviar")) && !(await hay(a, "Alistar")) && /No hay nada que alistar/.test(await texto(a))); await foto(a, "23-almacen-directo");
+  await ir(v, `/pedidos/${x.id}`); ve("ventas ve Enviar", await hay(v, "Enviar")); await v.screenshot({ path: path.join(CAP, "24-pedido-directo.png"), fullPage: true });
+  await tocar(v, "Enviar"); ve("ventas envió", (await pedido(x.id)).estado === "enviado", await texto(v));
+  await tocar(v, "Marcar entregado"); ve("ventas entregó", (await pedido(x.id)).estado === "entregado"); await cuadra("directo");
+  x = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" }), L("N1", "S")]); await B.alistarTodo(x.v);
+  await ir(v, `/pedidos/${x.id}`); ve("mezclado: ventas no ve Enviar", !(await hay(v, "Enviar")));
+  await ir(a, `/almacen/${x.v}`); ve("mezclado: almacén ve Enviar", await hay(a, "Enviar"));
+
+  // 10. Lista
   await ir(v, "/pedidos"); await foto(v, "13-lista");
 } catch (e) { ve("la prueba terminó", false, e.stack); }
 await nav.close(); await B.db.end();

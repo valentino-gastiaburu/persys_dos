@@ -1124,6 +1124,8 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
 - Los pedidos ocultos no salen en pedidos, pagos, métricas ni reporte; sus viajes tampoco salen en almacén/viajes,
   cargos ni mensajes a motorizado (helper `idsPedidosOcultos` en `src/lib/pedidos.ts`). Se sigue pudiendo entrar
   por URL directa al detalle.
+- 31/dic/2026: por decisión del usuario se borraron 14 de esos 18 (confirmados, solo Gamarra, sin prendas ni
+  movimientos). El stock quedó idéntico. Respaldo: `%LOCALAPPDATA%\persys-qa\respaldos\pedidos-sep-oct-2026-12-31.json`.
 
 ## QA y consistencia pedido ↔ viajes ↔ pagos ↔ stock (30/dic/2026)
 - Reglas de negocio: DOCUMENTO_FUNCIONAL.md §7. Código: `src/lib/lineas.ts` (editar productos), `cancelar.ts`

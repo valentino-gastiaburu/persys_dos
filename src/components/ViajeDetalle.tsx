@@ -457,6 +457,9 @@ export default function ViajeDetalle() {
       i.alistados + pendientes.filter((p) => p.detalle_id === i.detalle_id).length < i.cantidad
   );
   const activo = viaje.estado === "programado" || viaje.estado === "alistado";
+  // Todo sale directo desde Gamarra: no pasa por almacén, lo envía ventas desde el pedido.
+  const soloDirecto =
+    viaje.tipo === "entrega" && items.length > 0 && aEscanear.length === 0 && items.every((i) => i.alistados === 0);
 
   // ─── FLUJO RECOJO ────────────────────────────────────────────────────────
   if (viaje.tipo === "recojo") {
@@ -1342,7 +1345,15 @@ export default function ViajeDetalle() {
       )}
 
       {/* Acciones */}
-      {activo && (
+      {activo && soloDirecto && (
+        <div className="rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">
+          <p className="font-semibold">No hay nada que alistar</p>
+          <p className="mt-0.5 text-xs">
+            Este viaje sale directo desde Gamarra. La vendedora lo marca como enviado desde el pedido.
+          </p>
+        </div>
+      )}
+      {activo && !soloDirecto && (
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={guardarCambios}
@@ -1350,11 +1361,6 @@ export default function ViajeDetalle() {
           >
             {guardando ? "Guardando..." : "Alistar"}
           </Button>
-          {viaje.estado === "programado" && aEscanear.length === 0 && items.length > 0 && !incompleto && (
-            <Button variant="secondary" onClick={() => cambiarEstado("alistado")}>
-              Marcar alistado (nada que escanear)
-            </Button>
-          )}
           {viaje.estado === "alistado" && !incompleto && pendientes.length === 0 && (
             <Button variant="success" onClick={() => cambiarEstado("enviado")}>
               Enviar

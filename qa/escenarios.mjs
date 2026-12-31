@@ -434,6 +434,19 @@ esc("G1 solo Gamarra directo: nace alistado, se envía sin escanear, y se puede 
   await ok("enviar", B.estadoViaje(v, "enviado")); await ok("terminar", B.estadoViaje(v, "terminado")); await estado(x.id, "entregado");
   const y = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" })]); await avisa("cancelar", cancelar(y.id, C.vende));
 });
+esc("G9 directo de Gamarra lo envía ventas; con algo de almacén lo envía almacén", async () => {
+  const x = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" })]);
+  await no("almacén no envía", B.estadoViaje(x.v, "enviado", C.alma)); await estado(x.id, "alistado");
+  await ok("ventas envía", B.estadoViaje(x.v, "enviado", C.vende)); await estado(x.id, "enviado"); await cuadre("enviado por ventas");
+  await ok("ventas entrega", B.estadoViaje(x.v, "terminado", C.vende)); await estado(x.id, "entregado");
+  // Viaje antiguo que se quedó en programado: se envía de una vez.
+  const y = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" })]);
+  await q("update viajes set estado='programado' where id=$1", [y.v]); await q("update pedidos set estado='confirmado' where id=$1", [y.id]);
+  await ok("envía desde programado", B.estadoViaje(y.v, "enviado", C.vende)); await cuadre("antiguo");
+  const z = await B.confirmado([L("G1", "M", 1, 40, { gamarra_modo: "directo" }), L("N1", "S")]);
+  await no("mezclado sin alistar no salta", B.estadoViaje(z.v, "enviado", C.vende)); await B.alistarTodo(z.v);
+  await ok("mezclado lo envía almacén", B.estadoViaje(z.v, "enviado", C.alma)); await cuadre("mezclado");
+});
 esc("G8 no se alista una unidad de la sede en una línea que sale directo de Gamarra", async () => {
   const x = await B.confirmado([L("G1", "S", 1, 40, { gamarra_modo: "directo" }), L("N1", "S")]); const d = await idLinea(x.id, "G1");
   await no("individual", C.alma.post(`/api/viajes/${x.v}/alistar`, { codigo_qr: "00000008", detalle_id: d }));

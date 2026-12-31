@@ -238,6 +238,14 @@ export async function GET(
     ...v,
     retrasado: esRetrasado(v.estado, v.fecha, hoy),
     recibidas: recibidasMap[v.id] ?? 0,
+    // Todo sale directo desde Gamarra (nada pasa por almacén): lo envía ventas desde el pedido.
+    solo_directo:
+      v.tipo === "entrega" &&
+      (lineasPorViaje[v.id] ?? []).length > 0 &&
+      !detallesHuermanos[v.id] &&
+      (lineasPorViaje[v.id] ?? []).every(
+        (l: any) => l.gamarra_modo_efectivo === "directo" && (l.vpu_count ?? 0) === 0
+      ),
     sin_registrar: devolucionSinRegistrar(
       v,
       (lineasPorViaje[v.id] ?? [])
