@@ -248,7 +248,7 @@ export async function getDetallesActivos(pedidoId: string) {
   const supabase = getSupabase();
   const { data } = await supabase
     .from("detalles_pedido")
-    .select("*, productos(imei, nombre), tallas!detalles_pedido_talla_vendida_fkey(nombre), tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)")
+    .select("*, productos(imei, nombre, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre), tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)")
     .eq("pedido_id", pedidoId)
     .eq("estado", "activo")
     .order("creado_el");
@@ -259,6 +259,7 @@ export async function getDetallesActivos(pedidoId: string) {
     talla_vendida_nombre: d.tallas?.nombre ?? null,
     imei: d.productos?.imei,
     producto_nombre: d.productos?.nombre,
+    foto_url: d.productos?.foto_url ?? null,
   }));
 }
 

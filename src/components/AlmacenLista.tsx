@@ -73,6 +73,9 @@ function ViajeRow({
       onClick={onClick}
       className={`cursor-pointer border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50 ${filaClase}`}
     >
+      <td className="whitespace-nowrap px-4 py-2 text-slate-600">
+        {v.fecha ? new Date(v.fecha + "T00:00:00").toLocaleDateString("es-PE") : "—"}
+      </td>
       <td className={`px-4 py-2 font-semibold ${esCancelado ? "text-slate-400 line-through" : esHistorial ? "text-slate-600" : "text-blue-700"}`}>
         {v.codigo}
         {esHoy && (
@@ -92,9 +95,6 @@ function ViajeRow({
         )}
       </td>
       <td className="px-4 py-2 font-medium text-slate-700">{v.pedido_codigo ?? "—"}</td>
-      <td className="px-4 py-2 text-slate-600">
-        {v.fecha ? new Date(v.fecha + "T00:00:00").toLocaleDateString("es-PE") : "—"}
-      </td>
       <td className="px-4 py-2 text-slate-700">
         {v.cliente_nombre ?? "Sin cliente"}
         {v.cliente_telefono ? ` · ${v.cliente_telefono}` : ""}
@@ -144,9 +144,9 @@ function TablaViajes({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <th className="px-4 py-2">Fecha</th>
               <th className="px-4 py-2">ID</th>
               <th className="px-4 py-2">Pedido</th>
-              <th className="px-4 py-2">Fecha</th>
               <th className="px-4 py-2">Cliente</th>
               <th className="px-4 py-2 text-center">Productos</th>
               <th className="px-4 py-2">Tipo</th>

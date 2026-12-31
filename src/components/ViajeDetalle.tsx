@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button, Badge, Spinner, ErrorBanner, Modal } from "@/components/ui";
+import MiniFoto from "@/components/MiniFoto";
 import { driveImageUrl } from "@/lib/utils";
 import QrScanner from "qr-scanner";
 
@@ -627,6 +628,7 @@ export default function ViajeDetalle() {
                 {alistados.map((a) => {
                   const esDevuelto = a.estado === "devuelto";
                   const qr = a.productos_unicos?.codigo_qr ?? "";
+                  const item = items.find((i) => i.detalle_id === a.detalle_pedido_id);
                   return (
                     <tr
                       key={a.id}
@@ -635,7 +637,10 @@ export default function ViajeDetalle() {
                       }`}
                     >
                       <td className="px-4 py-2 font-mono text-xs text-slate-500">
-                        {a.productos_unicos?.productos?.imei ?? "—"}
+                        <div className="flex items-center gap-3">
+                          <MiniFoto url={item?.foto_url} nombre={item?.nombre} />
+                          {a.productos_unicos?.productos?.imei ?? "—"}
+                        </div>
                       </td>
                       <td className="px-4 py-2 font-medium text-slate-800">
                         {a.productos_unicos?.tallas?.nombre ?? "—"}

@@ -43,14 +43,14 @@ export async function GET(
   const { data: u, error: uErr } = await supabase
     .from("productos_unicos")
     .select(
-      "id, codigo_qr, estado, producto_id, talla_id, productos(imei, nombre), tallas!productos_unicos_talla_id_fkey(nombre)"
+      "id, codigo_qr, estado, producto_id, talla_id, productos(imei, nombre, foto_url), tallas!productos_unicos_talla_id_fkey(nombre)"
     )
     .eq("codigo_qr", codigo)
     .maybeSingle();
   if (uErr) return Response.json({ error: "No se pudo consultar el código" }, { status: 500 });
   if (!u) return Response.json({ existe: false, codigo });
 
-  const producto = u.productos as unknown as { imei: string; nombre: string } | null;
+  const producto = u.productos as unknown as { imei: string; nombre: string; foto_url: string | null } | null;
   const talla = u.tallas as unknown as { nombre: string } | null;
   const situacion = SITUACION_POR_ESTADO[u.estado as string] ?? "libre";
 
@@ -60,6 +60,7 @@ export async function GET(
     producto_id: u.producto_id as string,
     imei: producto?.imei ?? "—",
     nombre: producto?.nombre ?? "—",
+    foto_url: producto?.foto_url ?? null,
     talla: talla?.nombre ?? "—",
   };
 

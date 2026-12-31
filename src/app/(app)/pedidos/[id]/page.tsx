@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button, Input, Select, Badge, Modal, Spinner, ErrorBanner, Textarea } from "@/components/ui";
+import MiniFoto from "@/components/MiniFoto";
 import ProductoCombobox from "@/components/ProductoCombobox";
 import { textoDisp } from "@/lib/tallasUi";
 
@@ -87,6 +88,7 @@ type Detalle = {
   precio_unitario: number;
   subtotal: number;
   imei: string;
+  foto_url?: string | null;
   producto_nombre: string;
   entalle: boolean;
   es_extra_motorizado: boolean;
@@ -108,6 +110,7 @@ type Pago = {
 };
 type ViajeLinea = {
   id: string;
+  foto_url?: string | null;
   imei: string;
   producto_id: string;
   producto_nombre: string;
@@ -475,8 +478,13 @@ export default function PedidoDetallePage() {
                           <tr key={d.id}>
                             <td className="border-r border-slate-200 px-3 py-2 font-mono text-xs text-slate-500">{d.imei}</td>
                             <td className="border-r border-slate-200 px-3 py-2 font-medium text-slate-800">
-                              {d.producto_nombre}
-                              {d.es_extra_motorizado ? " · +motorizado" : ""}
+                              <div className="flex items-center gap-3">
+                                <MiniFoto url={d.foto_url} nombre={d.producto_nombre} />
+                                <div>
+                                  {d.producto_nombre}
+                                  {d.es_extra_motorizado ? " · +motorizado" : ""}
+                                </div>
+                              </div>
                             </td>
                             <td className="border-r border-slate-200 px-3 py-2 text-slate-600">
                               {d.entalle
@@ -529,17 +537,22 @@ export default function PedidoDetallePage() {
                             <tr key={l.id}>
                               <td className="border-r border-slate-200 px-3 py-2 font-mono text-xs text-slate-500">{l.imei}</td>
                               <td className="border-r border-slate-200 px-3 py-2 font-medium text-slate-800">
-                                {l.producto_nombre}
-                                {l.es_extra_motorizado ? " · +motorizado" : ""}
-                                {esPorDevolver ? (
-                                  <span className="ml-2 inline-block rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
-                                    {porDevolver} por devolver
-                                  </span>
-                                ) : exceso > 0 ? (
-                                  <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                                    Retirar {exceso} u. al stock
-                                  </span>
-                                ) : null}
+                                <div className="flex items-center gap-3">
+                                  <MiniFoto url={l.foto_url} nombre={l.producto_nombre} />
+                                  <div>
+                                    {l.producto_nombre}
+                                    {l.es_extra_motorizado ? " · +motorizado" : ""}
+                                    {esPorDevolver ? (
+                                      <span className="ml-2 inline-block rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                                        {porDevolver} por devolver
+                                      </span>
+                                    ) : exceso > 0 ? (
+                                      <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                                        Retirar {exceso} u. al stock
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
                               </td>
                               <td className="border-r border-slate-200 px-3 py-2 text-slate-600">
                                 {l.entalle
@@ -608,8 +621,13 @@ export default function PedidoDetallePage() {
                             <tr key={l.id}>
                               <td className="border-r border-amber-200 px-3 py-2 font-mono text-xs text-slate-500">{l.imei}</td>
                               <td className="border-r border-amber-200 px-3 py-2 font-medium text-slate-800">
-                                {l.producto_nombre}
-                                {l.es_extra_motorizado ? " · +motorizado" : ""}
+                                <div className="flex items-center gap-3">
+                                  <MiniFoto url={l.foto_url} nombre={l.producto_nombre} />
+                                  <div>
+                                    {l.producto_nombre}
+                                    {l.es_extra_motorizado ? " · +motorizado" : ""}
+                                  </div>
+                                </div>
                               </td>
                               <td className="border-r border-amber-200 px-3 py-2 text-slate-600">
                                 {l.entalle
@@ -669,8 +687,13 @@ export default function PedidoDetallePage() {
                             <tr key={l.id}>
                               <td className="border-r border-red-200 px-3 py-2 font-mono text-xs text-slate-500">{l.imei}</td>
                               <td className="border-r border-red-200 px-3 py-2 font-medium text-slate-800">
-                                {l.producto_nombre}
-                                {l.es_extra_motorizado ? " · +motorizado" : ""}
+                                <div className="flex items-center gap-3">
+                                  <MiniFoto url={l.foto_url} nombre={l.producto_nombre} />
+                                  <div>
+                                    {l.producto_nombre}
+                                    {l.es_extra_motorizado ? " · +motorizado" : ""}
+                                  </div>
+                                </div>
                               </td>
                               <td className="border-r border-red-200 px-3 py-2 text-slate-600">
                                 {l.entalle
@@ -2163,18 +2186,21 @@ function ViajeCard({
                   key={l.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-white px-3 py-2 text-sm"
                 >
-                  <div className="min-w-0">
-                    <p className="font-medium text-slate-800">
-                      {l.producto_nombre}{" "}
-                      <span className="text-xs font-normal text-slate-400">({l.imei})</span>
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {l.entalle
-                        ? `${l.talla_stock_nombre ?? "—"} → ${l.talla_vendida_nombre ?? "Sin talla"}`
-                        : l.talla_vendida_nombre ?? l.talla_stock_nombre ?? "Sin talla"}{" "}
-                      · x{l.cantidad}
-                      {l.es_extra_motorizado ? " · +motorizado" : ""}
-                    </p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <MiniFoto url={l.foto_url} nombre={l.producto_nombre} />
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-800">
+                        {l.producto_nombre}{" "}
+                        <span className="text-xs font-normal text-slate-400">({l.imei})</span>
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {l.entalle
+                          ? `${l.talla_stock_nombre ?? "—"} → ${l.talla_vendida_nombre ?? "Sin talla"}`
+                          : l.talla_vendida_nombre ?? l.talla_stock_nombre ?? "Sin talla"}{" "}
+                        · x{l.cantidad}
+                        {l.es_extra_motorizado ? " · +motorizado" : ""}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {l.estado === "oculto" || l.estado === "devuelto" ? (
@@ -2207,19 +2233,22 @@ function ViajeCard({
                         key={l.id}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm"
                       >
-                        <div className="min-w-0">
-                          <p className="font-medium text-red-800">
-                            {l.producto_nombre}{" "}
-                            <span className="text-xs font-normal text-red-400">({l.imei})</span>
-                          </p>
-                          <p className="text-xs text-red-500">
-                            {l.entalle
-                              ? `${l.talla_stock_nombre ?? "—"} → ${l.talla_vendida_nombre ?? "Sin talla"}`
-                              : l.talla_vendida_nombre ?? l.talla_stock_nombre ?? "Sin talla"}{" "}
-                            · x{l.cantidad}
-                            {" · "}
-                            <span className="font-semibold">Retirar {exceso} u.</span>
-                          </p>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <MiniFoto url={l.foto_url} nombre={l.producto_nombre} />
+                          <div className="min-w-0">
+                            <p className="font-medium text-red-800">
+                              {l.producto_nombre}{" "}
+                              <span className="text-xs font-normal text-red-400">({l.imei})</span>
+                            </p>
+                            <p className="text-xs text-red-500">
+                              {l.entalle
+                                ? `${l.talla_stock_nombre ?? "—"} → ${l.talla_vendida_nombre ?? "Sin talla"}`
+                                : l.talla_vendida_nombre ?? l.talla_stock_nombre ?? "Sin talla"}{" "}
+                              · x{l.cantidad}
+                              {" · "}
+                              <span className="font-semibold">Retirar {exceso} u.</span>
+                            </p>
+                          </div>
                         </div>
                         <Badge color="red">{exceso} para devolver</Badge>
                       </div>

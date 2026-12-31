@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import QrScanner from "qr-scanner";
 import { api } from "@/lib/api";
 import { Button, Input, Spinner, ErrorBanner } from "@/components/ui";
+import MiniFoto from "@/components/MiniFoto";
 import CrearUnidad from "@/components/CrearUnidad";
 import AvisoDevolucion, { type AvisoDevolucionData } from "@/components/AvisoDevolucion";
 
@@ -17,6 +18,7 @@ type Unidad = {
   producto_id: string;
   imei: string;
   nombre: string;
+  foto_url?: string | null;
   talla: string;
 };
 
@@ -381,12 +383,15 @@ function ResultadoExiste({
       <div className={`rounded-2xl border-2 p-5 ${est.caja}`}>
         <p className={`text-xl font-bold ${est.titulo}`}>{titulo[situacion]}</p>
         <p className="mt-1 text-sm text-slate-700">{detalle[situacion]}</p>
-        <div className="mt-3 rounded-lg bg-white/70 px-3 py-2 text-sm">
-          <p className="font-semibold text-slate-800">{unidad.nombre}</p>
-          <p className="text-slate-600">
-            {unidad.imei} · Talla {unidad.talla}
-          </p>
-          <p className="text-xs text-slate-400">QR {unidad.codigo_qr}</p>
+        <div className="mt-3 flex items-center gap-4 rounded-lg bg-white/70 px-3 py-3 text-sm">
+          <MiniFoto key={unidad.codigo_qr} url={unidad.foto_url} nombre={unidad.nombre} tamano="lg" />
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-slate-800">{unidad.nombre}</p>
+            <p className="text-slate-600">
+              {unidad.imei} · Talla {unidad.talla}
+            </p>
+            <p className="text-xs text-slate-400">QR {unidad.codigo_qr}</p>
+          </div>
         </div>
       </div>
 

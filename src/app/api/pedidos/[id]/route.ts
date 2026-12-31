@@ -57,7 +57,7 @@ export async function GET(
     .select(`
       id, viaje_id, producto_id, talla_stock, talla_vendida, cantidad, precio_unitario,
       subtotal, genero, entalle, es_extra_motorizado, estado, devolucion_de,
-      productos(imei, nombre), tallas!detalles_pedido_talla_vendida_fkey(nombre),
+      productos(imei, nombre, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre),
       tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)
     `)
     .eq("pedido_id", id)
@@ -72,6 +72,7 @@ export async function GET(
       producto_id: d.producto_id,
       imei: d.productos?.imei,
       producto_nombre: d.productos?.nombre,
+      foto_url: d.productos?.foto_url ?? null,
       talla_stock: d.talla_stock,
       talla_stock_nombre: d.tallas_stock?.nombre ?? null,
       talla_vendida: d.talla_vendida,
@@ -165,7 +166,7 @@ export async function GET(
         .select(`
           id, viaje_id, producto_id, talla_stock, talla_vendida, cantidad, precio_unitario,
           subtotal, genero, entalle, es_extra_motorizado, estado, devolucion_de,
-          productos(imei, nombre), tallas!detalles_pedido_talla_vendida_fkey(nombre),
+          productos(imei, nombre, foto_url), tallas!detalles_pedido_talla_vendida_fkey(nombre),
           tallas_stock: tallas!detalles_pedido_talla_stock_fkey(nombre)
         `)
         .in("id", orphanIds);
@@ -180,6 +181,7 @@ export async function GET(
           producto_id: d.producto_id,
           imei: d.productos?.imei,
           producto_nombre: d.productos?.nombre,
+          foto_url: d.productos?.foto_url ?? null,
           talla_stock: d.talla_stock,
           talla_stock_nombre: d.tallas_stock?.nombre ?? null,
           talla_vendida: d.talla_vendida,
