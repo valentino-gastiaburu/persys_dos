@@ -41,7 +41,9 @@ function etiqueta(S) {
     const n = alist(S, v).length;
     if (v.tipo === "recojo") { const r = S.us.filter((u) => u.viaje_id === v.id); const ya = r.filter((u) => u.estado === "devuelto").length; return `devolución ${v.estado === "terminado" ? "recibida" : ya ? "a medias" : "pendiente"}`; }
     const pide = S.ds.filter((d) => d.viaje_id === v.id && d.estado === "activo").reduce((a, d) => a + d.cantidad, 0);
-    return `viaje ${v.estado}${v.estado === "programado" && n ? (n > pide ? " con sobrantes" : " alistado a medias") : ""}`;
+    const suyas = S.ds.filter((d) => d.viaje_id === v.id && d.estado === "activo");
+    const directo = suyas.length > 0 && suyas.every((d) => d.gamarra_modo === "directo"); // lo envía ventas, no almacén
+    return `viaje ${directo ? "directo de Gamarra " : ""}${v.estado}${v.estado === "programado" && n ? (n > pide ? " con sobrantes" : " alistado a medias") : ""}`;
   });
   return `${S.p.estado}${vv.length ? " · " + vv.join(" + ") : ""} · ${S.dinero}`;
 }
@@ -79,6 +81,7 @@ function acciones(S) {
     a("cancelar viaje" + N, parche({ estado: "cancelado" })); a("cambiar fecha del viaje" + N, parche({ fecha: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10) }));
     for (const e of ["alistado", "enviado", "terminado"]) a(`marcar ${e}` + N, () => B.estadoViaje(v.id, e, alma));
     if (v.tipo === "entrega") {
+      a("ventas marca enviado" + N, () => B.estadoViaje(v.id, "enviado", vende)); // lo directo de Gamarra lo envía ventas
       for (const [n, ls] of ediciones(l)) a("editar viaje: " + n + N, parche({ lineas: ls }));
       const falta = l.find((d) => d.gamarra_modo !== "directo" && mios.filter((u) => u.d === d.id && u.estado === "alistado").length < d.cantidad); const u = falta && S.libres.find((x) => x.producto_id === falta.producto_id && x.talla_id === falta.talla_stock);
       if (u) a("alistar 1 unidad" + N, () => alma.post(`/api/viajes/${v.id}/alistar/batch`, { lineas: [{ codigo_qr: u.qr, detalle_id: falta.id }] }));
@@ -104,7 +107,7 @@ const vistos = new Set(), filas = []; const colas = []; const porEtiqueta = {}; 
 const G = (m) => L("G1", "S", 1, 40, { gamarra_modo: m });
 const PEDIDOS = [["2 normales", [L("N1", "S", 2)]], ["normal + Gamarra directo", [L("N1", "S"), G("directo")]], ["solo Gamarra directo", [G("directo")]], ["normal + Gamarra desde sede", [L("N1", "S"), G("alistar")]]];
 // Se parte de cada etapa, no solo del registro: así las finales también se recorren.
-const ETAPAS = [["registrado", async () => {}], ["enviado y pagado", async (id) => { await B.confirmar(id); const v = (await B.viajesDe(id))[0]; await B.alistarTodo(v.id); await B.estadoViaje(v.id, "enviado"); await B.pagar(id, Number((await B.pedido(id)).monto_total)); }], ["entregado", async (id) => { await B.confirmar(id); const v = (await B.viajesDe(id))[0]; await B.alistarTodo(v.id); await B.estadoViaje(v.id, "enviado"); await B.estadoViaje(v.id, "terminado"); }]];
+const ETAPAS = [["registrado", async () => {}], ["confirmado", async (id) => { await B.confirmar(id); }], ["enviado y pagado", async (id) => { await B.confirmar(id); const v = (await B.viajesDe(id))[0]; await B.alistarTodo(v.id); await B.estadoViaje(v.id, "enviado"); await B.pagar(id, Number((await B.pedido(id)).monto_total)); }], ["entregado", async (id) => { await B.confirmar(id); const v = (await B.viajesDe(id))[0]; await B.alistarTodo(v.id); await B.estadoViaje(v.id, "enviado"); await B.estadoViaje(v.id, "terminado"); }]];
 for (const [e, hacer] of ETAPAS) for (const [n, l] of PEDIDOS) { await B.limpiar(); const r = await B.crear(l); if (r.s !== 201) throw new Error(r.error); await hacer(r.pedido.id); const S = await leer(); vistos.add(S.firma); colas.push([{ foto: await foto(), camino: [`${n} (${e})`], S }]); }
 const explorados = {}, revisadas = new Set(); let probadas = 0, mal = 0;
 while (colas.some((c) => c.length) && Date.now() < FIN) {
@@ -130,3 +133,4 @@ fs.writeFileSync(SALIDA, JSON.stringify(filas));
 fs.writeFileSync(SALIDA.replace("mapa.json", "situaciones.json"), JSON.stringify(porEtiqueta));
 console.log(`\n${probadas} combinaciones, ${vistos.size} situaciones distintas (${Object.keys(explorados).length} tipos), ${mal} con fallas; quedaron ${colas.reduce((a, c) => a + c.length, 0)} situaciones por explorar`);
 await B.db.end();
+process.exitCode = mal ? 1 : 0;

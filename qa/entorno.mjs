@@ -13,6 +13,17 @@ const req = createRequire(path.join(BIN, "package.json"));
 const EmbeddedPostgres = (await import("file:///" + req.resolve("embedded-postgres").replaceAll("\\", "/"))).default;
 export const P = { pg: 55432, pgrst: 55433, api: 55434, app: 3100 };
 
+// Sin QA_DEV se prueba lo COMPILADO: con una compilación vieja se probaría código viejo.
+if (process.env.QA_DEV !== "1") {
+  const id = path.join(RAIZ, ".next", "BUILD_ID");
+  const compilado = fs.existsSync(id) ? fs.statSync(id).mtimeMs : 0;
+  const nuevo = fs.readdirSync(path.join(RAIZ, "src"), { recursive: true }).find((f) => {
+    const s = fs.statSync(path.join(RAIZ, "src", f));
+    return s.isFile() && s.mtimeMs > compilado;
+  });
+  if (nuevo) { console.error(`La compilación es anterior a src/${nuevo}. Corre antes: npx next build`); process.exit(1); }
+}
+
 const datos = path.join(BIN, "datos");
 fs.rmSync(datos, { recursive: true, force: true });
 const pg = new EmbeddedPostgres({

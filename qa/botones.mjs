@@ -46,6 +46,10 @@ for (const [nombre, x] of Object.entries(sit)) {
       if (hay && !si) falla(nombre, `${quien}: ofrece "${b}" pero el sistema lo rechaza: ${mias.find((f) => re.test(f.accion))?.error ?? "no aplica"}`);
       if (!hay && si) falla(nombre, `${quien}: se puede "${b}" pero la pantalla no lo ofrece`);
     }
+    // "Enviar" en el pedido: solo si todo el viaje sale directo desde Gamarra (si no, lo envía almacén).
+    const directos = (await q("select count(*)::int n from viajes v join (select viaje_id, bool_and(coalesce(gamarra_modo,'')='directo') d from detalles_pedido where estado='activo' group by 1) l on l.viaje_id=v.id where v.tipo='entrega' and v.estado in ('programado','alistado') and l.d"))[0].n > 0;
+    const debeEnviar = directos && puede(/^ventas marca enviado/);
+    if (v.botones.includes("Enviar") !== debeEnviar) falla(nombre, `${quien}: ${debeEnviar ? "debería ofrecer" : "no debería ofrecer"} "Enviar" en el pedido`);
     if (!v.texto.includes(`S/ ${Number(p.monto_total).toFixed(2)}`)) falla(nombre, `${quien}: no se lee el total S/ ${p.monto_total}`);
     const dif = (p.estado === "cancelado" ? 0 : Number(p.monto_total)) - pagado;
     if (dif > 0.001 && !v.texto.includes(`S/ ${dif.toFixed(2)}`)) falla(nombre, `${quien}: no se lee la deuda S/ ${dif.toFixed(2)}`);
@@ -66,3 +70,4 @@ for (const [nombre, x] of Object.entries(sit)) {
 for (const p of [vende, jefe, alma]) for (const e of new Set(p.errores)) falla("página", e);
 console.log(`\n${n} tipos de situación revisados en pantalla, ${mal} diferencias`);
 await nav.close(); await B.db.end();
+process.exitCode = mal ? 1 : 0;

@@ -565,3 +565,4 @@ for (const [nombre, fn] of S.filter(([n]) => !filtro || filtro.split(",").some((
 }
 console.log(`\n${bien} bien, ${S.filter(([n]) => !filtro || filtro.split(",").some((f) => n.toLowerCase().startsWith(f))).length - bien} con fallas (${Math.round((Date.now() - t0) / 1000)} s)`);
 await B.db.end();
+process.exitCode = bien === S.filter(([n]) => !filtro || filtro.split(",").some((f) => n.toLowerCase().startsWith(f))).length ? 0 : 1;

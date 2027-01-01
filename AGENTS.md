@@ -19,6 +19,17 @@ estados y lógicas de negocio** definidos por el usuario. Si el código contradi
 documento, es una inconsistencia y hay que plantearla. Mantenerlo actualizado cuando el
 usuario defina nuevos flujos o reglas.
 
+## Pruebas QA (obligatorias al cambiar el flujo)
+
+Si el cambio toca pedidos, viajes, pagos, stock, alistado, regresos, Gamarra, escáner o cargos, o los botones y avisos de
+esas pantallas: **leer `qa/README.md` antes de programar** y no darlo por terminado sin cumplir su sección 9.
+
+- Qué correr según el cambio: sección 2. Cómo encontrar y escribir casos nuevos: sección 6.
+- Toda regla nueva y todo error corregido deja un caso en `qa/`, comprobado que falla sin el cambio.
+- **Nunca** probar contra la base real (`.env.local` es producción). Solo con `node qa/entorno.mjs`.
+- No aflojar una prueba para que pase. Si no está claro qué debería pasar, preguntar al usuario.
+- Un proceso a la vez, corridas cortas, y apagar el entorno al terminar.
+
 ## Reglas de troubleshooting
 
 - **Caché de Turbopack**: Si cambiaste código de `lib/` (archivos importados por API routes o

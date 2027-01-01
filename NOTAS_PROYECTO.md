@@ -1141,3 +1141,5 @@ ese código de producto no existe en `productos`. Además `0148OS` S dice 2 y tr
   pedidos, viajes, pagos o stock.
 - "Modificado" (`cambiosTrasAlistar`, `src/lib/pedidos.ts`, sale de la auditoría) y "devolución sin registrar"
   (`devolucionSinRegistrar`, `src/lib/retraso.ts`) son **derivados**, no se guardan en BD. Reglas: DOCUMENTO_FUNCIONAL.md §7.
+- 01/ene/2027: el usuario pidió que las pruebas no dependan de quién programa. La guía obligatoria es `qa/README.md`
+  (cuándo correr, qué casos pensar, cómo agregarlos, qué no cubren, instalación). `AGENTS.md` obliga a leerla.
